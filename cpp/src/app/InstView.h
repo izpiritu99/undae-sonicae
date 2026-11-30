@@ -87,7 +87,7 @@ private:
         else if (c->type == "plugin") plugUI();
         else if (c->type == "sample") samplerUI();
         else if (sp()) synthUI();
-        if (c) arpUI();   // every instrument type
+        if (c) { arpUI(); xfUI(); }   // every instrument type
         cv.resized();
     }
     void plugUI() {
@@ -211,6 +211,20 @@ private:
         G.br();
         for (int k = 0; k < 16; k++) G.toggle(juce::String(k + 1), (c->arp.steps >> k) & 1, [this, k](bool b) { if (auto* x = ch()) { x->arp.steps = b ? (x->arp.steps | (1 << k)) : (x->arp.steps & ~(1 << k)); doc.commit(); } }, "Step " + juce::String(k + 1) + ": on plays, off rests");
         G.note("Hold a chord (or draw one in the Piano Roll) and the arpeggiator plays its notes one at a time, locked to the song. The numbered steps make a rhythm: switched-off steps rest.");
+    }
+    // the channel's MIDI transformer (routing environment): reshapes what you play before it sounds or is recorded
+    void xfUI() {
+        auto& G = cv.grid; auto* c = ch(); if (!c) return;
+        G.card("MIDI transformer", c->xf.on, [this](bool b) { if (auto* x = ch()) { x->xf.on = b; doc.commit(); } });
+        auto X = [this]() -> us::MidiXf& { return ch()->xf; };
+        auto nn = [](double v) { const int n = (int)std::round(v); return juce::String(us::NOTE_NAMES[((n % 12) + 12) % 12]) + juce::String(n / 12 - 1); };
+        G.knob("Transpose", -24, 24, 0, c->xf.transpose, live([X](double v) { X().transpose = (int)std::round(v); }), done(), false, [](double v) { const int n = (int)std::round(v); return (n > 0 ? "+" : "") + juce::String(n) + " st"; }, 1);
+        G.knob("Lowest key", 0, 127, 0, c->xf.lo, live([X](double v) { X().lo = (int)std::round(v); }), done(), false, nn, 1);
+        G.knob("Highest key", 0, 127, 127, c->xf.hi, live([X](double v) { X().hi = (int)std::round(v); }), done(), false, nn, 1);
+        G.knob("Velocity", 0.1, 2, 1, c->xf.velScale, live([X](double v) { X().velScale = v; }), done(), false, pct);
+        G.knob("Curve", -1, 1, 0, c->xf.velCurve, live([X](double v) { X().velCurve = v; }), done(), false, [](double v) { return std::abs(v) < 0.02 ? juce::String("linear") : v < 0 ? "soft " + juce::String(juce::roundToInt(-v * 100)) : "hard " + juce::String(juce::roundToInt(v * 100)); });
+        G.knob("Fixed vel.", 0, 1, 0, c->xf.velFixed, live([X](double v) { X().velFixed = v; }), done(), false, [](double v) { return v <= 0.001 ? juce::String("off") : juce::String(juce::roundToInt(v * 127)); });
+        G.note("Applies to notes you play (keyboard, MIDI) before they sound or are recorded: keys outside the range are ignored (split a keyboard across channels), then transposed; velocity is fixed, or curved (soft lifts quiet notes, hard needs a firmer touch) and scaled.");
     }
     std::unique_ptr<juce::FileChooser> chooser;
     void upload() {

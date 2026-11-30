@@ -1,6 +1,8 @@
 // The project as the engine sees it, read from the same JSON the JavaScript version saves (.undae.json files, or a bare
 // project object). Field names and defaults follow app/js/state.js.
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <map>
 #include <optional>
 #include <string>
@@ -43,6 +45,17 @@ struct Zone { std::string sample; int lo = 0, hi = 127, root = 60, vlo = 0, vhi 
 // `rate` notes (locked to the song), in `mode` order over `oct` octaves; step k of the `len`-step pattern sounds only if
 // bit k of `steps` is set; each sounds for `gate` of a step.
 struct ArpP { bool on = false; std::string mode = "up", rate = "1/16"; int oct = 1; double gate = 0.6; int steps = 0xFFFF, len = 16; };
+// MIDI transformer (the routing environment): applied to notes played live on the channel, before they sound or are
+// recorded. Notes outside lo..hi are dropped; then transpose; velocity: fixed (when > 0) or curved (curve -1..1: soft..hard) and scaled.
+struct MidiXf { bool on = false; int transpose = 0, lo = 0, hi = 127; double velScale = 1, velCurve = 0, velFixed = 0; };
+inline bool transformNote(const MidiXf& x, int& note, double& vel) {
+    if (!x.on) return true; if (note < x.lo || note > x.hi) return false;
+    note = std::clamp(note + x.transpose, 0, 127);
+    if (vel > 0) { double v = x.velFixed > 0 ? x.velFixed : std::pow(std::clamp(vel, 0.0, 1.0), std::pow(4.0, x.velCurve)) * x.velScale; vel = std::clamp(v, 0.01, 1.0); }
+    return true;
+}
+// cross-fader: a bus on side A (1) or B (2) is faded by the position x (0 = all A, 1 = all B); both are at full in the middle
+inline double xfadeGain(int side, double x) { if (side == 1) x = 1 - x; else if (side != 2) return 1; return std::min(1.0, std::sqrt(2.0) * std::sin(x * 1.5707963267948966)); }
 struct GranP { bool on = false; double pos = 0.3, scan = 0, size = 0.08, density = 24, jitter = 0.03, spray = 0, spread = 0.6, rev = 0; };
 
 struct Channel {
@@ -50,7 +63,7 @@ struct Channel {
     double vol = 0.8, pan = 0; bool mute = false, solo = false;
     std::string bus = "master"; int root = 60; std::string sample = "inst:keys";
     double tune = 0, fine = 0, start = 0, att = 0, rel = 0.08; bool gate = false, rev = false, cut = false; int choke = 0;
-    ArpP arp;
+    ArpP arp; MidiXf xf;
     bool slice = false; std::vector<double> slices;   // beat slicer: start times (s) of the slices; key root + k plays slice k
     GranP gran; std::vector<Zone> zones;   // zones, when present, replace `sample`
     std::optional<SynthP> synth;
@@ -64,7 +77,7 @@ struct Bus {
     std::string id, name, kind = "insert";   // master | insert | send
     double vol = 1, pan = 0, width = 1; bool mute = false, solo = false, mono = false, inv = false, toMaster = true;
     std::vector<Send> sends; std::vector<FxSlot> fx;
-    std::string input; bool arm = false, mon = false, stereo = false;   // live input: device channel ("" none, "default"), record arm, monitor
+    std::string input; bool arm = false, mon = false, stereo = false; int xfade = 0;   // live input: device channel ("" none, "default"), record arm, monitor; xfade: cross-fader side (0 none, 1 A, 2 B)
 };
 struct Clip { std::string id, pat, color; int track = 0; double start = 0, len = 1, off = 0; bool mute = false; std::string group; };
 struct AudioClip { std::string id, sample, name, bus = "master", color, group; int track = 0; double start = 0, len = 1, off = 0, gain = 1, bpm = 0; bool stretch = true, mute = false; };
@@ -83,7 +96,7 @@ struct Modulator { std::string id, name, kind = "lfo", shape = "sine", sync = "1
 
 struct Project {
     std::string name = "Untitled";
-    double bpm = 120, swing = 0, masterPitch = 0; int keyRoot = 0; std::string keyScale = "chromatic"; int swingDiv = 16, sigN = 4, sigD = 4;
+    double bpm = 120, swing = 0, masterPitch = 0, xfader = 0.5; int keyRoot = 0; std::string keyScale = "chromatic"; int swingDiv = 16, sigN = 4, sigD = 4;
     std::vector<Channel> channels; std::vector<Pattern> patterns; std::vector<Bus> buses;
     int tracks = 6; std::vector<Clip> clips; std::vector<AudioClip> audio; std::vector<AutoLane> autos; std::vector<Marker> markers;
     std::vector<Link> links; std::vector<Modulator> mods; std::string rackGroup;

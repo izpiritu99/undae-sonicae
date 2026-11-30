@@ -146,7 +146,7 @@ struct Engine::Graph {
     std::vector<std::unique_ptr<Strip>> strips; std::vector<std::unique_ptr<BusNode>> buses; std::vector<BusNode*> order; BusNode* master = nullptr;
     std::map<std::string, Strip*> byChan; std::map<std::string, BusNode*> byBus;
     std::vector<ClipPlay> clips; std::map<std::string, SampleRef> stretched;
-    double masterPitch = 0; bool anyBusSolo = false, anyChSolo = false;
+    double masterPitch = 0, xfader = 0.5; bool anyBusSolo = false, anyChSolo = false;
     const float* const* inPtr = nullptr; int inCount = 0, inOff = 0;   // the device input for this block (monitoring)
     struct Held { Strip* s; int note; Voice* v; bool sustained = false; }; std::vector<Held> held;
 
@@ -201,7 +201,7 @@ struct Engine::Graph {
             if (c.type == "plugin" && plugFor && c.plug.isObject()) s->plug = plugFor("ch:" + c.id, c.plug);
             byChan[c.id] = s.get(); strips.push_back(std::move(s));
         }
-        masterPitch = p.masterPitch;
+        masterPitch = p.masterPitch; xfader = p.xfader;
         for (auto& a : p.audio) clipBuf(a);   // time-stretch now, not on the audio thread
         for (auto& b : p.buses) anyBusSolo |= b.solo;
         for (auto& c : p.channels) anyChSolo |= c.solo;
@@ -283,6 +283,7 @@ struct Engine::Graph {
             juce::StringArray parts; parts.addTokens(juce::String(l.target), ":", ""); if (parts.size() < 2) continue;
             const std::string kind = parts[0].toStdString(), id = parts[1].toStdString(), key = parts.size() > 2 ? parts[2].toStdString() : "";
             if (kind == "master") masterPitch = v;
+            else if (kind == "mix" && id == "xfade") xfader = clampd(v, 0, 1);
             else if (kind == "bus") { auto it = byBus.find(id); if (it == byBus.end() || it->second->b->mute) continue; (key == "pan" ? it->second->pan : it->second->vol) = v; }
             else if (kind == "ch") { auto it = byChan.find(id); if (it == byChan.end() || it->second->c->mute) continue; (key == "pan" ? it->second->pan : it->second->vol) = v; }
             else if (kind == "fx" && parts.size() > 3) {
@@ -345,7 +346,8 @@ struct Engine::Graph {
                 const std::string kind = parts[0].toStdString(), id = parts[1].toStdString(), key = parts[2].toStdString();
                 double base = laneTick >= 0 ? laneAt(T.target, laneTick) : std::numeric_limits<double>::quiet_NaN();
                 const double span = T.hi - T.lo, off = T.amt * v * span * (bipolar ? 0.5 : 1);
-                if (kind == "bus") { auto it = byBus.find(id); if (it == byBus.end()) continue; auto& b = *it->second; if (std::isnan(base)) base = key == "pan" ? b.b->pan : b.b->vol; (key == "pan" ? b.pan : b.vol) = clampd(base + off, T.lo, T.hi); }
+                if (kind == "mix" && id == "xfade") { if (std::isnan(base)) base = P->xfader; xfader = clampd(base + off, T.lo, T.hi); }
+                else if (kind == "bus") { auto it = byBus.find(id); if (it == byBus.end()) continue; auto& b = *it->second; if (std::isnan(base)) base = key == "pan" ? b.b->pan : b.b->vol; (key == "pan" ? b.pan : b.vol) = clampd(base + off, T.lo, T.hi); }
                 else if (kind == "ch") { auto it = byChan.find(id); if (it == byChan.end()) continue; auto& s = *it->second; if (std::isnan(base)) base = key == "pan" ? s.c->pan : s.c->vol; (key == "pan" ? s.pan : s.vol) = clampd(base + off, T.lo, T.hi); }
                 else if (kind == "plug" && key.size() > 1) {   // an instrument plug-in's parameter ("v<id>"): sent only when it moves
                     auto it = byChan.find(id); if (it == byChan.end() || !it->second->plug || !it->second->plug->ready()) continue; auto& pi = *it->second->plug;
@@ -448,7 +450,7 @@ struct Engine::Graph {
             for (auto& [e, src] : b.sides) e->side(src->tapL.data(), src->tapR.data(), n);
             for (size_t i = 0; i < b.fx.size(); i++) if (b.slots[i].on) { auto& fx = *b.fx[i]; fx.frame = (uint32_t)std::llround(t * sr); fx.bpm = P->bpm; fx.keyRoot = P->keyRoot; fx.keyScale = &P->keyScale; fx.beat = rolling ? (tickAt + (t - timeAt) / P->secondsPerTick()) / PPQ : -1; fx.process(L, R, n); }
             std::copy_n(L, n, b.tapL.data()); std::copy_n(R, n, b.tapR.data());
-            const double out = B.mute || (anyBusSolo && !B.solo && B.kind == "insert") ? 0 : 1, g = b.vol * out;
+            const double out = B.mute || (anyBusSolo && !B.solo && B.kind == "insert") ? 0 : 1, g = b.vol * out * xfadeGain(B.xfade, xfader);
             for (int i = 0; i < n; i++) { float l = L[i], r = R[i]; panStereo(l, r, b.pan); L[i] = l * (float)g; R[i] = r * (float)g; }
             if (peaks && b.index < npeaks) { float pk = 0, lo = 0, hi = 0; for (int i = 0; i < n; i++) { pk = std::max({ pk, std::abs(L[i]), std::abs(R[i]) }); const float m = (L[i] + R[i]) * 0.5f; lo = std::min(lo, m); hi = std::max(hi, m); } peaks[b.index] = pk;
                 if (waveLo) { waveLo[b.index] = std::min(waveLo[b.index].load(), lo); waveHi[b.index] = std::max(waveHi[b.index].load(), hi); } }
@@ -476,7 +478,7 @@ struct Engine::Graph {
             for (auto& ns : n.sends) { const size_t ti = ns.to->index; if (ti < p.buses.size()) for (auto& s : b.sends) if (s.to == p.buses[ti].id) ns.amt = s.amt; }
         }
         anyBusSolo = anyChSolo = false; for (auto& b : p.buses) anyBusSolo |= b.solo; for (auto& c : p.channels) anyChSolo |= c.solo;
-        masterPitch = p.masterPitch;
+        masterPitch = p.masterPitch; xfader = p.xfader;
     }
 };
 
@@ -631,6 +633,7 @@ void Engine::process(float* L, float* R, int n) {
             if (e.kind == 5) { if (auto s = bank->get(e.ch)) g.clips.push_back({ s, g.master, tNow, 0, s->seconds(), 0.8, 1 }); continue; }
             if (e.kind == 6) { g.killAll(tNow); clicks.clear(); continue; }
             auto it = g.byChan.find(e.ch); if (it == g.byChan.end()) continue;
+            if (!transformNote(it->second->c->xf, e.note, e.vel)) continue;   // the channel's MIDI transformer (before it sounds or is recorded)
             if (e.kind == 1) {
                 Voice* v = g.trigger(*it->second, e.note, e.vel, tNow, -1, nullptr, false, liveBend, liveWheel); if (v) g.held.push_back({ it->second, e.note, v });
                 if (recording && playing) recOpen[{ e.ch, e.note }] = { recTick, e.vel };

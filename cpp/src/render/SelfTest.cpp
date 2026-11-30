@@ -1,4 +1,4 @@
-﻿// undae-selftest <project.undae.json>: the editing path without a window. Live edits while playing, structural edits
+// undae-selftest <project.undae.json>: the editing path without a window. Live edits while playing, structural edits
 // (graph swap), undo / redo, save and reload (unknown fields kept, identical render). Prints PASS / FAIL per check.
 #include <iostream>
 #include <set>
@@ -95,6 +95,20 @@ int main(int argc, char** argv) {
         const auto& f = p.audio.back(); const bool four = e4.empty() && f.stretch && std::abs(f.len - 2) < 1e-9 && std::abs(f.bpm - p.bpm * 2) < 1e-6;
         const bool refused = !ui::placeSource(p, s, 0, 8).empty();   // 8x: too far
         check(three && four && refused, "source / destination editing: 3-point places one bar and splits the old clip around it, 4-point fits it into two bars (half speed), over 4x is refused");
+    }
+    {   // routing environment: a MIDI transformer splits and transposes live notes; the cross-fader fades side A against side B
+        us::MidiXf x; x.on = true; x.lo = 48; x.hi = 71; x.transpose = 12; x.velFixed = 0.5;
+        int n1 = 60; double v1 = 0.9; const bool in = us::transformNote(x, n1, v1); int n2 = 40; double v2 = 0.9; const bool out = us::transformNote(x, n2, v2);
+        us::MidiXf soft; soft.on = true; soft.velCurve = -1; int n3 = 60; double v3 = 0.25; us::transformNote(soft, n3, v3);   // 0.25 ^ 0.25 = 0.71
+        const bool xfOk = in && n1 == 72 && std::abs(v1 - 0.5) < 1e-9 && !out && std::abs(v3 - 0.7071) < 0.01;
+        // the cross-fader on a real bus: a tone through the keys bus on side A, measured at the three positions
+        auto* kb = doc.bus(doc.p.channels[5].bus); kb->xfade = 1; doc.commit(); size_t ki = 0; for (size_t i = 0; i < doc.p.buses.size(); i++) if (doc.p.buses[i].id == kb->id) ki = i;
+        auto toneAt = [&](double pos) { doc.p.xfader = pos; doc.commit(); run(eng, 4); eng.noteOn(doc.p.channels[5].id, 60, 0.9); run(eng, 6);   // the keys bus's own meter (its reverb send's tail is elsewhere)
+            std::vector<float> L(512), R(512); float pk = 0; for (int b = 0; b < 8; b++) { eng.process(L.data(), R.data(), 512); pk = std::max(pk, eng.busPeak(ki)); } eng.noteOff(doc.p.channels[5].id, 60); run(eng, 30); return pk; };
+        const float atA = toneAt(0), mid = toneAt(0.5), atB = toneAt(1); kb->xfade = 0; doc.p.xfader = 0.5; doc.commit(); run(eng, 10);
+        const auto gains = us::xfadeGain(1, 0.75);   // 3/4 of the way to B: side A at sqrt2 * cos(67.5 deg) = 0.54
+        check(xfOk && atA > 0.01f && std::abs(mid - atA) < atA * 0.1f && atB < atA * 0.01f && std::abs(gains - 0.5412) < 0.01,
+              "routing: a MIDI transformer keeps 48-71, transposes up an octave, fixes velocity, curves soft touches up; the cross-fader keeps side A at full from A to the middle (" + std::to_string(atA) + ", " + std::to_string(mid) + ") and silences it at B (" + std::to_string(atB) + ")");
     }
     {   // chunks: with "each arrangement keeps its own mixer", switching away and back restores that arrangement's mixer
         doc.ensureArrs(); doc.p.arrMixer = true; auto* b1 = doc.bus(doc.p.channels[0].bus); const std::string bid = b1->id; const double v0 = b1->vol;

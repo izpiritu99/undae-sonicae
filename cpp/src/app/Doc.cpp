@@ -315,6 +315,7 @@ std::optional<Doc::Target> Doc::target(const std::string& t) {
     const std::string kind = parts[0].toStdString(), id = parts[1].toStdString(), key = parts.size() > 2 ? parts[2].toStdString() : "";
     Target r;
     if (kind == "master") { r.label = "Master pitch"; r.min = -12; r.max = 12; r.get = [this] { return p.masterPitch; }; r.set = [this](double v) { p.masterPitch = v; }; return r; }
+    if (kind == "mix" && id == "xfade") { r.label = "Cross-fader"; r.min = 0; r.max = 1; r.get = [this] { return p.xfader; }; r.set = [this](double v) { p.xfader = juce::jlimit(0.0, 1.0, v); }; return r; }
     if (kind == "bus") { auto* b = bus(id); if (!b) return std::nullopt; r.label = juce::String(b->name) + (key == "pan" ? " pan" : " level"); r.min = key == "pan" ? -1 : 0; r.max = key == "pan" ? 1 : 1.25;
         r.get = [this, id, key] { auto* x = bus(id); return x ? (key == "pan" ? x->pan : x->vol) : 0.0; }; r.set = [this, id, key](double v) { if (auto* x = bus(id)) (key == "pan" ? x->pan : x->vol) = v; }; return r; }
     if (kind == "ch") { us::Channel* c = nullptr; for (auto& x : p.channels) if (x.id == id) c = &x; if (!c) return std::nullopt; r.label = juce::String(c->name) + (key == "pan" ? " pan" : " level"); r.min = key == "pan" ? -1 : 0; r.max = key == "pan" ? 1 : 1.25;

@@ -29,15 +29,35 @@ public:
         backB.setTooltip("Turn the mixer round: patch sends, the master link and side-chain keys with cables");
         backB.onClick = [this] { back = !back; backB.setOn(back); backPanel.setVisible(back); layoutStrips(); strips.repaint(); };
         addBusB.setTooltip("Click: add an insert bus - Right-click: add a send bus"); addBusB.onClick = [this] { newInsert(); }; addBusB.onRight = [this] { cur = newSend(); doc.commit(); };
+        // the cross-fader (shown once a bus is put on side A or B): fades the A buses out as it moves to B, and back
+        addChildComponent(xfS); xfS.setRange(0, 1, 0.001); xfS.setDoubleClickReturnValue(true, 0.5); xfS.setPopupMenuEnabled(false); xfS.addMouseListener(this, false);
+        xfS.getProperties().set("link", juce::String("mix:xfade:pos")); xfS.setTooltip("Cross-fader: left plays the A buses, right the B buses, both at full in the middle (right-click: link, automate, modulate)");
+        xfS.onValueChange = [this] { lastTouched() = "mix:xfade:pos"; doc.p.xfader = xfS.getValue(); doc.live(); doc.autoWrite("mix:xfade:pos", doc.p.xfader); repaint(xfRow); };
+        xfS.onDragEnd = [this] { doc.commit(); };
         rebuild(); startTimerHz(30);
+    }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.eventComponent != &xfS || !e.mods.isPopupMenu()) return;
+        auto setV = [this](double v) { doc.p.xfader = juce::jlimit(0.0, 1.0, v); doc.commit(); };
+        Menu m; m.head(u8("Cross-fader · ") + juce::String(juce::roundToInt(doc.p.xfader * 100)) + "%");
+        m.item("Centre", [setV] { setV(0.5); }); m.item("All A", [setV] { setV(0); }); m.item("All B", [setV] { setV(1); });
+        if (knobHooks()) knobHooks()(m, "mix:xfade:pos", doc.p.xfader, setV);
+        m.show(atMouse());
     }
     ~MixerView() override { doc.removeChangeListener(this); }
     void resized() override {
         auto r = getLocalBounds(); const int fw = juce::jlimit(250, 480, getWidth() * 2 / 5);
         if (isTouch() && getWidth() < 760) { fxView.setBounds(r.removeFromBottom(getHeight() * 45 / 100)); } else fxView.setBounds(r.removeFromRight(fw));
+        xfRow = showXf ? r.removeFromBottom(34) : juce::Rectangle<int>(); xfS.setVisible(showXf);
+        if (showXf) xfS.setBounds(xfRow.reduced(0, 6).withSizeKeepingCentre(std::min(420, xfRow.getWidth() - 140), 22));
         stripsView.setBounds(r); layoutStrips(); fx.layout();
     }
-    void paint(juce::Graphics& g) override { fillPanel(g); g.setColour(LINE); if (fxView.getX() > 0) g.fillRect(fxView.getX(), 0, 1, getHeight()); else g.fillRect(0, fxView.getY(), getWidth(), 1); }
+    void paint(juce::Graphics& g) override { fillPanel(g);
+        if (showXf) { g.setColour(LINE); g.fillRect(xfRow.getX(), xfRow.getY(), xfRow.getWidth(), 1); g.setFont(fontB(FS * 0.9f));
+            const float x = (float)doc.p.xfader, a = (float)us::xfadeGain(1, x), b = (float)us::xfadeGain(2, x);
+            g.setColour(ACCENT.withAlpha(0.35f + 0.65f * a)); g.drawText("A", xfS.getX() - 30, xfRow.getY(), 22, xfRow.getHeight(), juce::Justification::centred);
+            g.setColour(ACCENT2.withAlpha(0.35f + 0.65f * b)); g.drawText("B", xfS.getRight() + 8, xfRow.getY(), 22, xfRow.getHeight(), juce::Justification::centred);
+            g.setColour(DIM); g.setFont(font(FS * 0.78f)); g.drawText("X-FADE", xfRow.getX() + 8, xfRow.getY(), 60, xfRow.getHeight(), juce::Justification::centredLeft); } g.setColour(LINE); if (fxView.getX() > 0) g.fillRect(fxView.getX(), 0, 1, getHeight()); else g.fillRect(0, fxView.getY(), getWidth(), 1); }
     bool keyPressed(const juce::KeyPress& k) override {
         const auto id = actionFor(k, "mixer"); auto* b = doc.bus(cur); if (id.isEmpty() || !b) return false;
         if (id == "mix.rename") renameBus(cur);
@@ -52,6 +72,7 @@ public:
 private:
     Doc& doc; std::string cur = "master"; juce::String sig;
     juce::Viewport stripsView, fxView; Btn addBusB{ "+", Btn::Dashed };
+    juce::Slider xfS{ juce::Slider::LinearHorizontal, juce::Slider::NoTextBox }; juce::Rectangle<int> xfRow; bool showXf = false;
 
     std::string newSend() { int n = 0; for (auto& b : doc.p.buses) n += b.kind == "send"; const char* L = "ABCDEFGHIJKL"; const auto id = doc.addBus(std::string("Send ") + (n < 12 ? std::string(1, L[n]) : std::string("+")), "send"); if (auto* b = doc.bus(id)) b->fx.push_back(newFx("reverb")), b->fx.back().p.set("mix", 1.0); return id; }
     void newInsert() { int n = 0; for (auto& b : doc.p.buses) n += b.kind == "insert"; cur = doc.addBus("Insert " + std::to_string(n + 1)); doc.commit(); }
@@ -81,6 +102,9 @@ private:
         m.item(u8("Rename…"), [this, id] { renameBus(id); }, true, false, "F2");
         m.item("Move left", [this, id] { swap(id, -1); }, !fixed && k > 0, false, "Alt+Left"); m.item("Move right", [this, id] { swap(id, 1); }, !fixed && k < nSame - 1, false, "Alt+Right");
         m.item("Reset level & pan", [this, id] { if (auto* x = doc.bus(id)) { x->vol = x->kind == "master" ? 0.9 : 1; x->pan = 0; x->width = 1; x->mono = x->inv = false; doc.commit(); } });
+        if (!fixed) { Menu xm; const char* sides[] = { "Not on the cross-fader", "Side A", "Side B" };
+            for (int sd = 0; sd < 3; sd++) xm.item(sides[sd], [this, id, sd] { if (auto* x = doc.bus(id)) { x->xfade = sd; doc.commit(); } }, true, b->xfade == sd);
+            m.sub("Cross-fader", xm); }
         m.sep();
         m.item(u8("Save as preset…"), [this, id] { if (auto* x = doc.bus(id)) ask("Preset name", juce::String(x->name), [this, id](juce::String v) { if (v.isEmpty()) return; savePreset(v, doc.bus(id)); toast(u8("Saved mixer preset “") + v + u8("”")); }); });
         for (auto& n : names) m.item("Load preset: " + n, [this, n, id] { loadPreset(n, id); });
@@ -128,7 +152,7 @@ private:
 
     // --- one strip ---
     struct Strip : juce::Component {
-        MixerView* o = nullptr; std::string id; bool master = false, send = false, sel = false;
+        MixerView* o = nullptr; std::string id; bool master = false, send = false, sel = false; int xside = 0;
         Btn name{ {}, Btn::Text }, inB{ u8("IN ▾"), Btn::Mini }, armB{ u8("●"), Btn::Mini }, monB{ "Mon", Btn::Mini }, muteB{ "M", Btn::Mini }, soloB{ "S", Btn::Mini }, invB{ u8("Ø"), Btn::Mini }, monoB{ "1", Btn::Mini }, toM{ u8("→ Master"), Btn::Mini }, addSend{ "+ send", Btn::Dashed };
         Knob pan{ "Pan", -1, 1, 0 }, width{ "Width", 0, 2, 1 }; juce::Slider fader{ juce::Slider::LinearVertical, juce::Slider::NoTextBox };
         juce::OwnedArray<Btn> leds; juce::OwnedArray<Knob> sends; std::vector<std::string> sendTo;
@@ -161,6 +185,7 @@ private:
             auto r = getLocalBounds().toFloat().reduced(0.5f); const juce::Colour bg = master ? mix(ACCENT, BG2, 0.09f) : send ? mix(ACCENT2, BG2, 0.07f) : PANEL;
             g.setColour(bg.withMultipliedAlpha(panelAlpha())); g.fillRoundedRectangle(r, RAD()); g.setColour(sel ? ACCENT : LINE); g.drawRoundedRectangle(r, RAD(), 1);
             auto nr = name.getBounds(); g.setColour(ACCENT2); g.setFont(mono(FS * 0.82f * 0.86f)); const int nw = textW(mono(FS * 0.82f * 0.86f), num) + 5; g.drawText(num, nr.removeFromLeft(nw), juce::Justification::centredLeft);
+            if (xside) { auto br = nr.removeFromRight(16).withSizeKeepingCentre(16, 15).toFloat(); g.setColour(xside == 1 ? ACCENT : ACCENT2); g.fillRoundedRectangle(br, 4); g.setColour(BG); g.setFont(fontB(FS * 0.7f)); g.drawText(xside == 1 ? "A" : "B", br, juce::Justification::centred); }
             g.setColour(TEXT); g.setFont(fontB(FS * 0.86f)); g.drawText(title, nr, juce::Justification::centredLeft, true);
             // scope: a scrolling waveform, one column per frame (lowest / highest sample), scaled to the loudest column shown
             g.setColour(BG); g.fillRoundedRectangle(scopeR.toFloat(), 6); g.setColour(juce::Colours::white.withAlpha(0.06f)); g.fillRect((float)scopeR.getX(), scopeR.getCentreY() - 0.f, (float)scopeR.getWidth(), 1.f);
@@ -309,8 +334,9 @@ private:
     void selectionChanged() { for (auto* s : list) { s->sel = s->id == cur; s->repaint(); } fx.build(); }
     void rebuild() {
         list.clear(); if (!doc.bus(cur)) cur = "master";
+        { bool any = false; for (auto& b : doc.p.buses) any |= b.xfade != 0; if (any != showXf) { showXf = any; resized(); } xfS.setValue(doc.p.xfader, juce::dontSendNotification); }
         for (auto& b : doc.p.buses) {
-            auto* s = list.add(new Strip()); s->o = this; s->id = b.id; s->master = b.kind == "master"; s->send = b.kind == "send"; s->sel = b.id == cur; s->num = doc.busLabel(b.id); s->title = juce::String(b.name);
+            auto* s = list.add(new Strip()); s->o = this; s->id = b.id; s->master = b.kind == "master"; s->send = b.kind == "send"; s->sel = b.id == cur; s->num = doc.busLabel(b.id); s->title = juce::String(b.name); s->xside = b.xfade;
             const std::string id = b.id;
             s->name.setButtonText(juce::String(b.name)); s->name.onClick = [this, id] { stripMenu(id); };
             for (auto& f : b.fx) { auto* l = s->leds.add(new Btn(juce::String(fxName(f.type, f)).substring(0, 4), Btn::FxLed)); const auto fid = f.id; l->setOn(f.on); l->setTooltip(juce::String(fxName(f.type, f)) + " (click to bypass)");
@@ -409,10 +435,11 @@ private:
     FxRack fx; friend struct FxRack;
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override {
-        juce::String s; for (auto& b : doc.p.buses) { s << b.id << b.name << b.kind << (int)b.mute << (int)b.solo << (int)b.inv << (int)b.mono << (int)b.toMaster << b.input << (int)b.arm << (int)b.mon << (int)b.stereo; for (auto& f : b.fx) s << f.id << (int)f.on << f.type; for (auto& x : b.sends) s << x.to; s << "|"; }
+        juce::String s; for (auto& b : doc.p.buses) { s << b.id << b.name << b.kind << (int)b.mute << (int)b.solo << (int)b.inv << (int)b.mono << (int)b.toMaster << b.input << (int)b.arm << (int)b.mon << (int)b.stereo << b.xfade; for (auto& f : b.fx) s << f.id << (int)f.on << f.type; for (auto& x : b.sends) s << x.to; s << "|"; }
         if (s != sig) { sig = s; rebuild(); return; }
         for (auto* st : list) if (auto* b = doc.bus(st->id)) { if (!st->fader.isMouseButtonDown()) st->fader.setValue(b->vol, juce::dontSendNotification); st->pan.set(b->pan); st->width.set(b->width);
             for (int i = 0; i < st->sends.size() && i < (int)b->sends.size(); i++) st->sends[i]->set(b->sends[(size_t)i].amt); st->repaint(); }
+        if (!xfS.isMouseButtonDown()) xfS.setValue(doc.p.xfader, juce::dontSendNotification);
         fx.refresh();
     }
     void timerCallback() override {

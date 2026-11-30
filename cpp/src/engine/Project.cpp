@@ -74,7 +74,7 @@ Project parseProject(const juce::var& root) {
     juce::var P = root.hasProperty("project") ? root.getProperty("project", juce::var()) : root;
     if (!P.isObject() || !P.getProperty("channels", juce::var()).isArray()) throw std::runtime_error("That is not an Undae Sonicae project file");
     Project pr; pr.raw = juce::JSON::parse(juce::JSON::toString(P));   // a private deep copy
-    pr.name = str(P, "name", "Untitled"); pr.bpm = num(P, "bpm", 120); pr.swing = num(P, "swing", 0); pr.swingDiv = (int)num(P, "swingDiv", 16); pr.masterPitch = num(P, "masterPitch", 0);
+    pr.name = str(P, "name", "Untitled"); pr.bpm = num(P, "bpm", 120); pr.swing = num(P, "swing", 0); pr.swingDiv = (int)num(P, "swingDiv", 16); pr.masterPitch = num(P, "masterPitch", 0); pr.xfader = num(P, "xfader", 0.5);
     const juce::var key = P.getProperty("key", juce::var()); pr.keyRoot = (int)num(key, "root", 0); pr.keyScale = str(key, "scale", "chromatic");
     const juce::var sig = P.getProperty("sig", juce::var()); pr.sigN = (int)num(sig, "n", 4); pr.sigD = (int)num(sig, "d", 4);
     for (auto& c : *P.getProperty("channels", juce::var()).getArray()) {
@@ -89,6 +89,8 @@ Project parseProject(const juce::var& root) {
             G.density = num(gr, "density", 24); G.jitter = num(gr, "jitter", 0.03); G.spray = num(gr, "spray", 0); G.spread = num(gr, "spread", 0.6); G.rev = num(gr, "rev", 0); }
         if (const juce::var ar = c.getProperty("arp", juce::var()); ar.isObject()) { auto& A = ch.arp; A.on = flag(ar, "on", false); A.mode = str(ar, "mode", "up"); A.rate = str(ar, "rate", "1/16");
             A.oct = (int)num(ar, "oct", 1); A.gate = num(ar, "gate", 0.6); A.steps = (int)num(ar, "steps", 0xFFFF); A.len = (int)num(ar, "len", 16); }
+        if (const juce::var xv = c.getProperty("xf", juce::var()); xv.isObject()) { auto& X = ch.xf; X.on = flag(xv, "on", false); X.transpose = (int)num(xv, "transpose", 0); X.lo = (int)num(xv, "lo", 0); X.hi = (int)num(xv, "hi", 127);
+            X.velScale = num(xv, "velScale", 1); X.velCurve = num(xv, "velCurve", 0); X.velFixed = num(xv, "velFixed", 0); }
         ch.slice = flag(c, "slice", false); if (auto* sl = c.getProperty("slices", juce::var()).getArray()) for (auto& v : *sl) ch.slices.push_back((double)v);
         if (auto* zs = c.getProperty("zones", juce::var()).getArray()) for (auto& z : *zs) {
             Zone Z; Z.sample = str(z, "sample", ""); Z.lo = (int)num(z, "lo", 0); Z.hi = (int)num(z, "hi", 127); Z.root = (int)num(z, "root", 60); Z.vlo = (int)num(z, "vlo", 0); Z.vhi = (int)num(z, "vhi", 127); Z.gain = num(z, "gain", 0);
@@ -117,7 +119,7 @@ Project parseProject(const juce::var& root) {
         Bus bu; bu.id = str(b, "id", ""); bu.name = str(b, "name", ""); bu.kind = str(b, "kind", "insert");
         bu.vol = num(b, "vol", 1); bu.pan = num(b, "pan", 0); bu.width = num(b, "width", 1);
         bu.mute = flag(b, "mute", false); bu.solo = flag(b, "solo", false); bu.mono = flag(b, "mono", false); bu.inv = flag(b, "inv", false); bu.toMaster = flag(b, "toMaster", true);
-        bu.input = str(b, "input", ""); bu.arm = flag(b, "arm", false); bu.mon = flag(b, "mon", false); bu.stereo = flag(b, "stereo", false);
+        bu.input = str(b, "input", ""); bu.arm = flag(b, "arm", false); bu.mon = flag(b, "mon", false); bu.stereo = flag(b, "stereo", false); bu.xfade = (int)num(b, "xfade", 0);
         if (auto* arr = b.getProperty("sends", juce::var()).getArray()) for (auto& s : *arr) bu.sends.push_back({ str(s, "to", ""), num(s, "amt", 0) });
         if (auto* arr = b.getProperty("fx", juce::var()).getArray())
             for (auto& f : *arr) {
@@ -224,7 +226,7 @@ juce::var mixerToVar(const Project& p) {
     auto* o = new juce::DynamicObject();
     for (auto& b : p.buses) {
         auto* bo = new juce::DynamicObject(); bo->setProperty("vol", b.vol); bo->setProperty("pan", b.pan); bo->setProperty("width", b.width); bo->setProperty("mute", b.mute); bo->setProperty("solo", b.solo);
-        bo->setProperty("inv", b.inv); bo->setProperty("mono", b.mono); bo->setProperty("toMaster", b.toMaster);
+        bo->setProperty("inv", b.inv); bo->setProperty("mono", b.mono); bo->setProperty("toMaster", b.toMaster); bo->setProperty("xfade", b.xfade);
         auto* so = new juce::DynamicObject(); for (auto& s : b.sends) so->setProperty(juce::Identifier(s.to), s.amt); bo->setProperty("sends", juce::var(so));
         auto* fo = new juce::DynamicObject(); for (auto& f : b.fx) { auto* x = new juce::DynamicObject(); x->setProperty("on", f.on); auto* po = new juce::DynamicObject(); for (auto& nv : f.p) po->setProperty(nv.name, nv.value); x->setProperty("p", juce::var(po)); fo->setProperty(juce::Identifier(f.id), juce::var(x)); }
         bo->setProperty("fx", juce::var(fo)); o->setProperty(juce::Identifier(b.id), juce::var(bo));
@@ -236,7 +238,7 @@ void mixerFromVar(Project& p, const juce::var& mix) {
     for (auto& b : p.buses) {
         const juce::var bo = mix.getProperty(juce::Identifier(b.id), juce::var()); if (!bo.isObject()) continue;
         b.vol = num(bo, "vol", b.vol); b.pan = num(bo, "pan", b.pan); b.width = num(bo, "width", b.width); b.mute = flag(bo, "mute", b.mute); b.solo = flag(bo, "solo", b.solo);
-        b.inv = flag(bo, "inv", b.inv); b.mono = flag(bo, "mono", b.mono); b.toMaster = flag(bo, "toMaster", b.toMaster);
+        b.inv = flag(bo, "inv", b.inv); b.mono = flag(bo, "mono", b.mono); b.toMaster = flag(bo, "toMaster", b.toMaster); b.xfade = (int)num(bo, "xfade", b.xfade);
         const juce::var so = bo.getProperty("sends", juce::var()); for (auto& s : b.sends) s.amt = num(so, s.to.c_str(), s.amt);
         const juce::var fo = bo.getProperty("fx", juce::var());
         for (auto& f : b.fx) { const juce::var x = fo.getProperty(juce::Identifier(f.id), juce::var()); if (!x.isObject()) continue; f.on = flag(x, "on", f.on); if (auto* po = x.getProperty("p", juce::var()).getDynamicObject()) for (auto& nv : po->getProperties()) f.p.set(nv.name, nv.value); }
@@ -269,6 +271,7 @@ juce::var projectToVar(const Project& p) {
     juce::var P = clone(p.raw); auto* o = objOf(P);
     o->setProperty("v", 1); o->setProperty("name", S(p.name)); o->setProperty("bpm", p.bpm); o->setProperty("swing", p.swing); o->setProperty("swingDiv", p.swingDiv);
     if (p.masterPitch != 0 || o->hasProperty("masterPitch")) o->setProperty("masterPitch", p.masterPitch);
+    if (p.xfader != 0.5 || o->hasProperty("xfader")) o->setProperty("xfader", p.xfader);
     juce::var key(new juce::DynamicObject()); key.getDynamicObject()->setProperty("root", p.keyRoot); key.getDynamicObject()->setProperty("scale", S(p.keyScale)); o->setProperty("key", key);
     juce::var sig(new juce::DynamicObject()); sig.getDynamicObject()->setProperty("n", p.sigN); sig.getDynamicObject()->setProperty("d", p.sigD); o->setProperty("sig", sig);
     const juce::var oldCh = p.raw.getProperty("channels", juce::var()), oldPat = p.raw.getProperty("patterns", juce::var()), oldBus = p.raw.getProperty("buses", juce::var());
@@ -286,6 +289,9 @@ juce::var projectToVar(const Project& p) {
         if (c.arp.on || co->hasProperty("arp")) { juce::var g(new juce::DynamicObject()); auto* go = g.getDynamicObject(); const auto& A = c.arp;
             go->setProperty("on", A.on); go->setProperty("mode", S(A.mode)); go->setProperty("rate", S(A.rate)); go->setProperty("oct", A.oct); go->setProperty("gate", A.gate);
             go->setProperty("steps", A.steps); go->setProperty("len", A.len); co->setProperty("arp", g); }
+        if (c.xf.on || co->hasProperty("xf")) { juce::var g(new juce::DynamicObject()); auto* go = g.getDynamicObject(); const auto& X = c.xf;
+            go->setProperty("on", X.on); go->setProperty("transpose", X.transpose); go->setProperty("lo", X.lo); go->setProperty("hi", X.hi);
+            go->setProperty("velScale", X.velScale); go->setProperty("velCurve", X.velCurve); go->setProperty("velFixed", X.velFixed); co->setProperty("xf", g); }
         if (c.slice || !c.slices.empty() || co->hasProperty("slices")) { co->setProperty("slice", c.slice); juce::Array<juce::var> sl; for (double v : c.slices) sl.add(v); co->setProperty("slices", sl); }
         if (!c.zones.empty() || co->hasProperty("zones")) { juce::Array<juce::var> zs; for (auto& Z : c.zones) { juce::var z(new juce::DynamicObject()); auto* zo = z.getDynamicObject();
                 zo->setProperty("sample", S(Z.sample)); zo->setProperty("lo", Z.lo); zo->setProperty("hi", Z.hi); zo->setProperty("root", Z.root); zo->setProperty("vlo", Z.vlo); zo->setProperty("vhi", Z.vhi); zo->setProperty("gain", Z.gain); zs.add(z); }
@@ -325,7 +331,7 @@ juce::var projectToVar(const Project& p) {
         bo->setProperty("mute", b.mute); bo->setProperty("solo", b.solo); bo->setProperty("mono", b.mono); bo->setProperty("inv", b.inv); bo->setProperty("toMaster", b.toMaster);
         juce::Array<juce::var> sends; for (auto& s : b.sends) { juce::var sv(new juce::DynamicObject()); sv.getDynamicObject()->setProperty("to", S(s.to)); sv.getDynamicObject()->setProperty("amt", s.amt); sends.add(sv); }
         bo->setProperty("sends", sends);
-        bo->setProperty("input", S(b.input)); bo->setProperty("arm", b.arm); bo->setProperty("mon", b.mon); bo->setProperty("stereo", b.stereo);
+        bo->setProperty("input", S(b.input)); bo->setProperty("arm", b.arm); bo->setProperty("mon", b.mon); bo->setProperty("stereo", b.stereo); if (b.xfade) bo->setProperty("xfade", b.xfade);
         const juce::var oldFx = v.getProperty("fx", juce::var()); juce::Array<juce::var> fx;
         for (auto& f : b.fx) {
             juce::var fv = byId(oldFx, f.id); auto* fo = fv.getDynamicObject();
