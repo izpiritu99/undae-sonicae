@@ -45,6 +45,28 @@ int main(int argc, char** argv) {
     check(std::abs(doc.bus(drums->id)->vol - before) < 1e-9, "undo restores the bus level");
     check(run(eng, 60) > 0.05f, "and the sound comes back");
 
+    {   // the metronome: heard normally; while an audio take runs it follows "While recording audio" (a microphone would
+        // pick it up from the speakers). The song is silenced (buses at zero) so only the click is measured.
+        std::vector<double> vols; for (auto& b : doc.p.buses) { vols.push_back(b.vol); if (b.kind != "master") b.vol = 0; }
+        doc.live(); run(eng, 40);
+        eng.metronome = true; eng.play(us::Mode::Pattern, doc.pat, 0);
+        const float plain = run(eng, 120);
+        eng.recordingAudio = true; eng.clickWhenRec = 2; eng.play(us::Mode::Pattern, doc.pat, 0);
+        const float silent = run(eng, 120);
+        eng.clickWhenRec = 1; eng.play(us::Mode::Pattern, doc.pat, 0, 1);   // one bar of count-in
+        const float countIn = run(eng, 40);
+        const double barSec = doc.p.bar() * doc.p.secondsPerTick(); run(eng, (int)(barSec * 48000 / 512) + 4);
+        const float after = run(eng, 120);
+        eng.clickWhenRec = 0; eng.play(us::Mode::Pattern, doc.pat, 0);
+        const float asUsual = run(eng, 120);
+        eng.metronome = false; eng.recordingAudio = false; eng.clickWhenRec = 1;
+        for (size_t i = 0; i < vols.size(); i++) doc.p.buses[i].vol = vols[i];
+        doc.live(); eng.play(us::Mode::Pattern, doc.pat, 0); run(eng, 20);
+        check(plain > 0.2f && silent < 1e-4f && countIn > 0.2f && after < 1e-4f && asUsual > 0.2f,
+              "metronome: plays (peak " + std::to_string(plain) + "), silent while recording audio (" + std::to_string(silent) + "), count-in only: clicks then silence ("
+              + std::to_string(countIn) + " / " + std::to_string(after) + "), as usual when chosen (" + std::to_string(asUsual) + ")");
+    }
+
     // structural edit while playing: a new synth channel with a note, and a delay on its bus
     auto c = ui::newChannel(doc.p, "synth", "Test synth"); c.bus = "master";
     us::Note n; n.id = us::newId(); n.t = 0; n.d = 96; n.n = 64; n.v = 1; doc.p.patterns[0].notes[c.id].push_back(n);

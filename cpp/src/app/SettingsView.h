@@ -183,6 +183,13 @@ private:
         if (auto* dm = app.devices) deviceRows(*dm); else note("No audio device manager.");
         note("Speakers, headphones or an audio interface. Recording inputs are chosen per bus in the Mixer (IN).");
         auto* st = small(statusText()); st->setJustificationType(juce::Justification::centredLeft); st->setFont(mono(FS * 0.8f, false)); row("Status", st, {}, 300);
+        sec("Metronome");
+        row("Click volume", range("clickVol", 0, 2, 0.05, 1));
+        row("While recording audio", sel({ { "0", "Click as usual" }, { "1", "Count-in only, then silent" }, { "2", "Silent" } }, P().getValue("clickWhenRec", "1"), [this](auto v) { up("clickWhenRec", v.getIntValue()); }),
+            "A microphone picks up the click from speakers; headphones or a separate click output avoid that", 220);
+        row("Click output", sel({ { "0", "Main outputs" }, { "1", "Outputs 3-4 (headphones / cue)" } }, P().getValue("clickOut", "0"), [this](auto v) { up("clickOut", v.getIntValue()); }),
+            "Outputs 3-4 need an audio interface with four outputs (enable them above); the click then never plays through the speakers", 220);
+        note(u8("Hearing yourself while recording: in the Mixer, choose the bus's input (IN), then turn on Mon. Use headphones while monitoring, or the speakers feed back into the microphone."));
         sec("Quality");
         row("Bit depth", sel({ { "16", "16-bit (CD quality, smallest files)" }, { "24", "24-bit (studio standard)" }, { "32", "32-bit float (highest, largest files)" } }, P().getValue("bitDepth", "24"), [this](auto v) { up("bitDepth", v.getIntValue(), false); }), "Used for WAV export", 200);
         row("Export sample rate", sel({ { "44100", "44.1 kHz" }, { "48000", "48 kHz" }, { "88200", "88.2 kHz" }, { "96000", "96 kHz" } }, P().getValue("exportRate", "48000"), [this](auto v) { up("exportRate", v.getIntValue(), false); }), "Rate of exported files. Recording uses the device rate shown under Status.");

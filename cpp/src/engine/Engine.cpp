@@ -506,11 +506,11 @@ void Engine::play(Mode m, const std::string& pid, double fromTick, double countI
 }
 void Engine::panic() { std::lock_guard<std::mutex> lk(queueLock); liveQueue.push_back({ {}, 0, 0, 6 }); }
 // the metronome: a short sine blip, 1500 Hz on the bar, 1000 Hz on other beats (the browser version's click)
-void Engine::renderClicks(float* L, float* R, int n, double t) {
+void Engine::renderClicks(float* L, float* R, int n, double t, float gain) {
     for (size_t k = 0; k < clicks.size();) {
-        const Click& c = clicks[k]; const double f = c.accent ? 1500 : 1000, amp = c.accent ? 0.45 : 0.3, dur = 0.05;
+        const Click& c = clicks[k]; const double f = c.accent ? 1500 : 1000, amp = (c.accent ? 0.45 : 0.3) * gain, dur = 0.05;
         if (t > c.t0 + dur) { clicks.erase(clicks.begin() + (long)k); continue; }
-        for (int i = 0; i < n; i++) { const double tl = t + i / sr - c.t0; if (tl < 0 || tl > dur) continue; const float v = (float)(amp * std::sin(2 * juce::MathConstants<double>::pi * f * tl) * std::exp(-tl * 70)); L[i] += v; R[i] += v; }
+        if (gain > 0) for (int i = 0; i < n; i++) { const double tl = t + i / sr - c.t0; if (tl < 0 || tl > dur) continue; const float v = (float)(amp * std::sin(2 * juce::MathConstants<double>::pi * f * tl) * std::exp(-tl * 70)); L[i] += v; R[i] += v; }
         k++;
     }
 }
@@ -603,7 +603,11 @@ void Engine::process(float* L, float* R, int n) {
         if (restable && quietFrames >= sr) { std::fill_n(L + off, m, 0.f); std::fill_n(R + off, m, 0.f); tNow = te; continue; }
         g.inPtr = inPtr; g.inCount = inCount; g.inOff = off; g.rolling = playing && !countingIn; g.tickAt = aTick; g.timeAt = aTime;
         g.render(L + off, R + off, m, tNow);
-        if (!clicks.empty()) renderClicks(L + off, R + off, m, tNow);
+        if (!clicks.empty()) {
+            const int when = clickWhenRec.load(); const bool quiet = recordingAudio && (when == 2 || (when == 1 && !countingIn));
+            const bool cue = clickOut == 1 && cueL && cueR;
+            renderClicks(cue ? cueL + off : L + off, cue ? cueR + off : R + off, m, tNow, quiet ? 0.f : clickGain.load());
+        }
         if (restable) { float pk = 0; for (int i = off; i < off + m; i++) pk = std::max({ pk, std::abs(L[i]), std::abs(R[i]) }); quietFrames = pk < 1e-6f ? quietFrames + m : 0; } else quietFrames = 0;
         tNow = te;
     }

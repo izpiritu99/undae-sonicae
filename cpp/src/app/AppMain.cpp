@@ -304,7 +304,7 @@ public:
 #if JUCE_ANDROID
         juce::RuntimePermissions::request(juce::RuntimePermissions::recordAudio, [this](bool granted) { devices.initialise(granted ? 2 : 0, 2, nullptr, true); });
 #else
-        { std::unique_ptr<juce::XmlElement> st(props->getXmlValue("audio")); devices.initialise(8, 2, st.get(), true); }   // the last device setup, or the default
+        { std::unique_ptr<juce::XmlElement> st(props->getXmlValue("audio")); devices.initialise(8, 4, st.get(), true); }   // the last device setup, or the default (up to 4 outputs: 3-4 can carry the click)
 #endif
         devices.addChangeListener(this); devices.addAudioCallback(this);
         for (auto& m : juce::MidiInput::getAvailableDevices()) if (!props->getBoolValue("midiOff:" + m.identifier, false)) devices.setMidiInputDeviceEnabled(m.identifier, true);
@@ -414,6 +414,8 @@ public:
             for (int c = 0; c < std::min(nIn, 8); c++) { if (!in[c]) continue; if (n1) recFifoBuf.copyFrom(c, s1, in[c], n1); if (n2) recFifoBuf.copyFrom(c, s2, in[c] + n1, n2); }
             recFifo.finishedWrite(n1 + n2); recIns = std::min(nIn, 8);
         }
+        for (int c = 2; c < nOut; c++) if (out[c]) std::fill_n(out[c], n, 0.f);   // outputs 3+ carry only the click (cue), if chosen
+        engine.setCueOut(nOut >= 4 ? out[2] : nullptr, nOut >= 4 ? out[3] : nullptr);
         if (nOut >= 2) engine.process(out[0], out[1], n); else if (nOut == 1) { tmp.resize((size_t)n); engine.process(out[0], tmp.data(), n); }
         callbacks++; const double took = juce::Time::getMillisecondCounterHiRes() - t0; if (took > worstMs) worstMs = took; totalMs = totalMs + took; lastLoad = (float)(took / (n * 1000.0 / sr));
         if (nOut >= 2) for (int i = 0; i < n; i++) maxPeak = std::max({ maxPeak.load(), std::abs(out[0][i]), std::abs(out[1][i]) });
@@ -745,6 +747,8 @@ private:
         applyTheme(props->getValue("theme", "slate").toStdString(), props->getValue("accent", "").toStdString(), props->getValue("density", "cozy").toStdString(), (float)props->getDoubleValue("radius", 10), (float)props->getDoubleValue("scale", 1));
         auto& s = style(); s.glow = props->getBoolValue("glow", true); s.motion = props->getBoolValue("motion", true); s.stepShape = props->getValue("stepShape", "lozenge").toStdString(); s.noteColor = props->getValue("noteColor", "channel").toStdString(); s.gridK = (float)props->getDoubleValue("gridContrast", 1);
         s.deckAlpha = (float)juce::jlimit(0.15, 1.0, props->getDoubleValue("deckAlpha", 0.78));
+        engine.clickGain = (float)juce::jlimit(0.0, 2.0, props->getDoubleValue("clickVol", 1.0));
+        engine.clickWhenRec = props->getIntValue("clickWhenRec", 1); engine.clickOut = props->getIntValue("clickOut", 0);
         if (auto* w = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent())) w->setBackgroundColour(BG);
     }
 
@@ -966,11 +970,11 @@ private:
     void startTransport(bool force = false) {
         if (doc.rec && props->getBoolValue("waitInput", false) && !force && !engine.isPlaying()) { waiting = true; toast(u8("Waiting for you to play a note…")); return; }
         double from = doc.song ? doc.songStart * doc.p.bar() : 0;
-        if (armedAudio()) { recFifo.reset(); takeLen = 0; takeRate = devices.getCurrentAudioDevice() ? devices.getCurrentAudioDevice()->getCurrentSampleRate() : 48000; recAudioNow = true; takeStartTick = from; }
+        if (armedAudio()) { recFifo.reset(); takeLen = 0; takeRate = devices.getCurrentAudioDevice() ? devices.getCurrentAudioDevice()->getCurrentSampleRate() : 48000; recAudioNow = true; engine.recordingAudio = true; takeStartTick = from; }
         armRecording(); lastPos = from;
         engine.play(doc.song ? us::Mode::Song : us::Mode::Pattern, doc.pat, from, doc.rec && props->getBoolValue("countIn", false) ? 1 : 0);
     }
-    void stopTransport() { engine.stop(); waiting = false; if (recAudioNow) { recAudioNow = false; finishTake(); } }
+    void stopTransport() { engine.stop(); waiting = false; engine.recordingAudio = false; if (recAudioNow) { recAudioNow = false; finishTake(); } }
     void togglePlay() { if (waiting) { waiting = false; return; } if (engine.isPlaying()) stopTransport(); else startTransport(); }
     void pauseToggle() { if (engine.isPlaying()) { resumeAt = engine.positionTicks(); stopTransport(); } else { armRecording(); engine.play(doc.song ? us::Mode::Song : us::Mode::Pattern, doc.pat, resumeAt); } }
     void setSong(bool s) { if (doc.song == s) return; const bool was = engine.isPlaying(); if (was) stopTransport(); doc.song = s; modeSeg.set(s ? 1 : 0); doc.sendChangeMessage(); if (was) startTransport(true); }
@@ -998,7 +1002,7 @@ private:
         if (linkDirty) { linkDirty = false; doc.commit(); }
         // loop record off: one pass, then stop; on, each audio pass becomes its own take (stacked)
         if (engine.isPlaying()) { const double pos = engine.positionTicks(); if (doc.rec && pos + 1 < lastPos && !engine.inCountIn()) { if (!props->getBoolValue("loopRec", true)) stopTransport(); else if (recAudioNow) { finishTake(); takeStartTick = doc.songStart * doc.p.bar(); } } lastPos = pos; }
-        if (recAudioNow && !engine.isPlaying()) { recAudioNow = false; finishTake(); }
+        if (recAudioNow && !engine.isPlaying()) { recAudioNow = false; engine.recordingAudio = false; finishTake(); }
         // autosave every 2 minutes while there are unsaved changes, and a dated backup every 10 minutes (the last 20 kept)
         const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
         if (doc.dirty && props->getBoolValue("autosave", true) && now - lastAutosave > 120) {

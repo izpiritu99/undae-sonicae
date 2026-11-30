@@ -57,6 +57,13 @@ public:
     void play(Mode mode, const std::string& patId, double fromTick = 0, double countInBars = 0);   // count-in: that many bars of clicks first
     void panic();                    // silence every voice and plug-in now
     std::atomic<bool> metronome{ false };   // a click on every beat while playing (accent on the bar)
+    // The click never reaches a recording directly (takes are the device input only), but a microphone hears it from the
+    // speakers. So: its level, what it does while an audio take runs, and an optional separate output pair (headphones).
+    std::atomic<float> clickGain{ 1.f };
+    std::atomic<int> clickWhenRec{ 1 };       // while recording audio: 0 play, 1 count-in only, 2 silent
+    std::atomic<bool> recordingAudio{ false }; // set by the app while an audio take runs
+    std::atomic<int> clickOut{ 0 };           // 0 main outputs, 1 the cue pair (setCueOut, e.g. outputs 3-4)
+    void setCueOut(float* l, float* r) { cueL = l; cueR = r; }   // audio thread, before process; nullptr: no such outputs
     // live input (audio thread, before process): buses with an input and monitoring on hear it
     // the input tap (Audio Lab: recording the microphone, the live tuner): channel 1 (or 1 + 2), mono, while switched on
     std::atomic<bool> tapOn{ false };
@@ -108,7 +115,8 @@ private:
     juce::AbstractFifo tapFifo{ 1 << 18 }; std::vector<float> tapBuf = std::vector<float>(1 << 18);
     const float* const* inPtr = nullptr; int inCount = 0; std::atomic<bool> countingIn{ false }; double countIn = 0;
     struct Click { double t0; bool accent; }; std::vector<Click> clicks; double nextBeat = 0;
-    void renderClicks(float* L, float* R, int n, double t);
+    void renderClicks(float* L, float* R, int n, double t, float gain);   // gain 0: the clicks pass silently
+    float* cueL = nullptr; float* cueR = nullptr;
     std::unique_ptr<Graph> build(std::shared_ptr<Project> p, double sampleRate, int block);
 };
 
