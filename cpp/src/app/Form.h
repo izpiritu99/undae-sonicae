@@ -20,7 +20,7 @@ public:
         auto* raw = k.get(); raw->set(get()); add(c, std::move(k), [raw, get] { raw->set(get()); }, 62, 76);
     }
     void combo(int c, const juce::String& label, std::vector<std::pair<std::string, juce::String>> opts, std::function<std::string()> get, std::function<void(const std::string&)> set, int w = 120) {
-        struct Box : juce::Component { juce::Label l; juce::ComboBox b; Box() { addAndMakeVisible(l); addAndMakeVisible(b); l.setColour(juce::Label::textColourId, DIM); l.setFont(11.f); } void resized() override { auto r = getLocalBounds(); l.setBounds(r.removeFromTop(16)); b.setBounds(r.removeFromTop(34)); } };
+        struct Box : juce::Component { juce::Label l; Combo b; Box() { addAndMakeVisible(l); addAndMakeVisible(b); l.setColour(juce::Label::textColourId, DIM); l.setFont(11.f); } void resized() override { auto r = getLocalBounds(); l.setBounds(r.removeFromTop(16)); b.setBounds(r.removeFromTop(34)); } };
         auto box = std::make_unique<Box>(); box->l.setText(label, juce::dontSendNotification); for (size_t i = 0; i < opts.size(); i++) box->b.addItem(opts[i].second, (int)i + 1);
         auto* b = &box->b; auto pull = [b, opts, get] { const std::string v = get(); for (size_t i = 0; i < opts.size(); i++) if (opts[i].first == v) { b->setSelectedItemIndex((int)i, juce::dontSendNotification); return; } b->setSelectedItemIndex(-1, juce::dontSendNotification); };
         pull(); b->onChange = [this, b, opts, set] { const int i = b->getSelectedItemIndex(); if (i >= 0) { set(opts[(size_t)i].first); if (changed) changed(true); } };

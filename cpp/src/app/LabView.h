@@ -34,6 +34,7 @@ private:
         G.button(u8("✕ Clear"), [this] { mono.clear(); srcId.clear(); haveKey = false; found.clear(); infoText = "Record or load some audio."; build(); })->setTooltip("Remove this audio and its results so you can record or load something new");
         std::vector<std::pair<juce::String, juce::String>> opts = { { "", u8("Or use a sound / take…") } }; for (auto& s : doc.bank.imported()) opts.push_back({ s->id, u8("★ ") + juce::String(s->name) }); for (auto& s : doc.bank.kit()) opts.push_back({ s->id, juce::String(s->name) });
         auto* p = new Pick({}, opts, juce::String(srcId)); p->onPick = [this](const juce::String& v) { if (v.isNotEmpty()) use(v.toStdString()); }; G.add(p, 200, Pick::height());
+        p->previewWith([this](const juce::String& v) { if (v.isNotEmpty()) doc.eng.previewSample(v.toStdString()); });
         wave = G.full(new Wave(), 64); wave->data = mono;
         info = G.note(infoText);
         bar = G.full(new juce::ProgressBar(barV), 8); bar->setVisible(busy);

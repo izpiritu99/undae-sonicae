@@ -303,7 +303,7 @@ private:
 
     Doc& doc; View view; Rows rows; int barH = 40; juce::String sig;
     Cap beatsL{ "Beats" }, gridL{ "Swing grid" }, groupL{ "Group" }; Field beats{ true, true }; Seg viewSeg{ { "Steps", "Notes", "Wave" } };
-    Knob swing{ "Swing", 0, 1, 0 }; juce::ComboBox grid, groupBox; Btn addB{ "+ Channel" };
+    Knob swing{ "Swing", 0, 1, 0 }; Combo grid, groupBox; Btn addB{ "+ Channel" };
 
     std::vector<std::string> groups() const { std::set<std::string> s; for (auto& c : doc.p.channels) if (!c.group.empty()) s.insert(c.group); return { s.begin(), s.end() }; }
     void setBeats(int v) { if (auto* pt = doc.patt()) { const int mx = 64 * doc.p.bar() / doc.p.beat(); pt->bars = juce::jlimit(1, mx, v > 0 ? v : 1) * (double)doc.p.beat() / doc.p.bar(); doc.commit(); } }
@@ -325,7 +325,7 @@ private:
         m.item("Keys sampler", [this] { add(newChannel(doc.p, "sample", "Keys", "inst:keys")); });
         m.item(u8("Plug-in instrument (CLAP / VST)…"), [this] { choosePlugin(&addB, true, [this](const juce::var& slot) { auto c = newChannel(doc.p, "plugin", slot.getProperty("name", "Plug-in").toString().substring(0, 18).toStdString()); c.plug = slot; add(c); }); });
         m.item(u8("Upload audio samples…"), [this] { upload(); });
-        Menu kit; for (auto& s : doc.bank.kit()) { const auto sid = s->id; const auto nm = s->name; kit.item(juce::String(nm), [this, sid, nm] { auto c = newChannel(doc.p, "sample", nm, sid); c.gate = sid.rfind("inst:", 0) == 0; add(c); }); }
+        Menu kit; for (auto& s : doc.bank.kit()) { const auto sid = s->id; const auto nm = s->name; kit.sound(juce::String(nm), [this, sid, nm] { auto c = newChannel(doc.p, "sample", nm, sid); c.gate = sid.rfind("inst:", 0) == 0; add(c); }, [this, sid] { doc.eng.previewSample(sid); }); }
         m.sub("Kit and instrument sounds", kit);
         m.item(u8("Browse 808 kit & library"), [this] { doc.go("lib", "rack"); });
         m.item("Design a new sound", [this] { doc.go("design", "rack"); });
@@ -350,8 +350,8 @@ private:
         m.item("Next colour", [this, id] { static const char* cols[] = { "#ff7a59", "#ffb84d", "#e6d15a", "#7bd88f", "#45d0c4", "#5aa9ff", "#9d8cff", "#f277c6" }; if (auto* x = rows.find(id)) { int k = 0; for (int i = 0; i < 8; i++) if (x->color == cols[i]) k = i + 1; x->color = cols[k % 8]; doc.commit(); } });
         m.item(u8("Group") + (c->group.empty() ? juce::String() : " (" + juce::String(c->group) + ")") + u8("…"), [this, id] { auto ids = doc.selectedChannels(); if (!ids.count(id)) ids = { id }; groupDialog(ids); }, true, false, "Alt+G");
         m.item("Edit instrument", [this, id] { rows.pick(id, false); doc.go("inst", "rack"); });
-        if (c->type == "sample") { Menu s; for (auto& smp : doc.bank.kit()) { const auto sid = smp->id; s.item(juce::String(smp->name), [this, id, sid] { if (auto* x = rows.find(id)) { x->sample = sid; doc.commit(); } }, true, smp->id == c->sample); }
-            for (auto& smp : doc.bank.imported()) { const auto sid = smp->id; s.item(juce::String(smp->name), [this, id, sid] { if (auto* x = rows.find(id)) { x->sample = sid; doc.commit(); } }, true, smp->id == c->sample); }
+        if (c->type == "sample") { Menu s; for (auto& smp : doc.bank.kit()) { const auto sid = smp->id; s.sound(juce::String(smp->name), [this, id, sid] { if (auto* x = rows.find(id)) { x->sample = sid; doc.commit(); } }, [this, sid] { doc.eng.previewSample(sid); }, smp->id == c->sample); }
+            for (auto& smp : doc.bank.imported()) { const auto sid = smp->id; s.sound(juce::String(smp->name), [this, id, sid] { if (auto* x = rows.find(id)) { x->sample = sid; doc.commit(); } }, [this, sid] { doc.eng.previewSample(sid); }, smp->id == c->sample); }
             m.sub("Sound", s); }
         m.sep();
         m.item("Fill every 2 steps", [put] { put([](int i) { return i % 2 == 0 ? 0.8 : 0.0; }); });

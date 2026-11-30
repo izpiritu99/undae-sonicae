@@ -305,7 +305,8 @@ public:
         default: return (ico.empty() ? 0 : 22) + (getButtonText().isEmpty() ? 0 : (monoFont ? textW(mono(FS), getButtonText()) : textW(on() || primary ? fontB(FS) : font(FS), getButtonText()))) + (sm ? 16 : 24);
         }
     }
-    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu() && onRight) { onRight(); return; } juce::Button::mouseDown(e); }
+    // right-click is never a second left-click: it runs onRight, or does nothing
+    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onRight) onRight(); return; } juce::Button::mouseDown(e); }
     void clicked() override { if (wantsMenu() && onRight) { onRight(); return; } }
     void paintButton(juce::Graphics& g, bool over, bool down) override {
         auto r = getLocalBounds().toFloat(); const float rad = RAD() * 0.7f; const bool o = on(), en = isEnabled(); const float a = en ? 1.f : 0.4f;
@@ -446,11 +447,27 @@ inline juce::String keyLabel(const juce::String& s) {
 }
 
 // a menu built from lambdas: items carry their own action
+struct PickItem : juce::PopupMenu::CustomComponent {
+    juce::String text; bool ticked, enabled; std::function<void()> onRight;
+    PickItem(juce::String t, bool tick, bool en, std::function<void()> r) : CustomComponent(false), text(std::move(t)), ticked(tick), enabled(en), onRight(std::move(r)) {}
+    void getIdealSize(int& w, int& h) override { w = textW(font(FS), text) + 44; h = juce::roundToInt(CTL() * 0.95f); }
+    void paint(juce::Graphics& g) override {
+        getLookAndFeel().drawPopupMenuItem(g, getLocalBounds(), false, enabled, isItemHighlighted() && enabled, ticked, false, text, {}, nullptr, nullptr);
+        if (onRight && isItemHighlighted()) { g.setColour(DIM); g.setFont(font(FS * 0.72f)); g.drawText(u8("right-click ▶"), getLocalBounds().reduced(8, 0), juce::Justification::centredRight); }
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!enabled || !getLocalBounds().contains(e.getPosition())) return;
+        if (e.mods.isPopupMenu()) { if (onRight) onRight(); } else triggerMenuItem();
+    }
+};
 struct Menu {
     juce::PopupMenu m; std::vector<std::function<void()>> fns;
     Menu& head(const juce::String& t) { m.addSectionHeader(t); return *this; }
     Menu& item(const juce::String& t, std::function<void()> fn, bool enabled = true, bool ticked = false, const juce::String& hint = {}) {
         fns.push_back(std::move(fn)); juce::PopupMenu::Item it(t); it.itemID = (int)fns.size(); it.isEnabled = enabled; it.isTicked = ticked; it.shortcutKeyDescription = keyLabel(hint); m.addItem(it); return *this; }
+    // an item for a sound: left-click chooses it, right-click plays it (the menu stays open)
+    Menu& sound(const juce::String& t, std::function<void()> fn, std::function<void()> preview, bool ticked = false) {
+        fns.push_back(std::move(fn)); m.addCustomItem((int)fns.size(), std::make_unique<PickItem>(t, ticked, true, std::move(preview)), nullptr, t); return *this; }
     Menu& sep() { m.addSeparator(); return *this; }
     Menu& sub(const juce::String& t, Menu& s, bool enabled = true) {   // the sub-menu's actions are moved in, ids offset
         juce::PopupMenu sm; const int base = (int)fns.size(); for (auto& f : s.fns) fns.push_back(std::move(f));
@@ -459,6 +476,27 @@ struct Menu {
     static void renumber(const juce::PopupMenu& src, juce::PopupMenu& dst, int base) {
         for (juce::PopupMenu::MenuItemIterator i(src); i.next();) { auto it = i.getItem(); if (it.itemID > 0) it.itemID += base;
             if (it.subMenu) { juce::PopupMenu s2; renumber(*it.subMenu, s2, base); it.subMenu = std::make_unique<juce::PopupMenu>(s2); } dst.addItem(std::move(it)); }
+    }
+};
+
+// A drop-down list where left-click and right-click differ: left-click chooses an item; right-click runs `onPreview`
+// for it (hear a sound before choosing it) and leaves the list open, or does nothing when there is no preview.
+// Right-click on the closed box does the same: onRightClick, or nothing (it does not open the list).
+struct Combo : juce::ComboBox {
+    std::function<void(int id)> onPreview;   // right-click an item in the open list
+    std::function<void()> onRightClick;       // right-click the closed box
+    void mouseDown(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onRightClick) onRightClick(); return; } juce::ComboBox::mouseDown(e); }
+    void mouseUp(const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) return; juce::ComboBox::mouseUp(e); }
+    void showPopup() override {
+        juce::PopupMenu m; const int sel = getSelectedId();
+        for (juce::PopupMenu::MenuItemIterator i(*getRootMenu()); i.next();) {
+            auto& it = i.getItem();
+            if (it.isSectionHeader || it.isSeparator || it.itemID == 0) { auto copy = it; m.addItem(std::move(copy)); continue; }
+            const int id = it.itemID; std::function<void()> pv; if (onPreview) pv = [this, id, sp = juce::Component::SafePointer<Combo>(this)] { if (sp && onPreview) onPreview(id); };
+            m.addCustomItem(id, std::make_unique<PickItem>(it.text, id == sel, it.isEnabled, pv), nullptr, it.text);
+        }
+        auto o = juce::PopupMenu::Options().withTargetComponent(this).withItemThatMustBeVisible(sel).withMinimumWidth(getWidth()).withMaximumNumColumns(1);
+        m.showMenuAsync(o, [sp = juce::Component::SafePointer<Combo>(this)](int r) { if (!sp) return; sp->hidePopup(); if (r != 0) sp->setSelectedId(r); });
     }
 };
 

@@ -53,7 +53,7 @@ namespace ui {
 struct ViewDef { const char* id; const char* label; const char* icon; };
 inline const std::vector<ViewDef>& views() {
     static const std::vector<ViewDef> v = { { "rack", "Rack", "rack" }, { "roll", "Piano Roll", "roll" }, { "song", "Song", "song" }, { "mixer", "Mixer", "mixer" }, { "inst", "Instrument", "inst" },
-        { "design", "Sound Design", "design" }, { "lab", "Audio Lab", "lab" }, { "lib", "Library", "lib" }, { "set", "Settings", "set" }, { "mod", "Modulation", "mod" }, { "master", "Mastering", "master" } };
+        { "design", "Sound Design", "design" }, { "lab", "Audio Lab", "lab" }, { "lib", "Library", "lib" }, { "set", "Settings", "set" }, { "master", "Mastering", "master" } };
     return v;
 }
 
@@ -669,7 +669,7 @@ private:
         else { if (v.isPlaying()) v.stop(); if (std::abs(v.getPlayPosition() - at) > 0.04) v.setPlayPosition(at); }
     }
 #endif
-    Seg modeSeg{ { "PAT", "SONG" } }; Field bpm{ true, true }; Cap bpmL{ "BPM" }; juce::ComboBox patBox; Knob pitch{ "Pitch", -12, 12, 0, false, 0.01 };
+    Seg modeSeg{ { "PAT", "SONG" } }; Field bpm{ true, true }; Cap bpmL{ "BPM" }; Combo patBox; Knob pitch{ "Pitch", -12, 12, 0, false, 0.01 };
 #if JUCE_ANDROID
     juce::OpenGLContext gl;
 #endif
@@ -791,12 +791,14 @@ private:
         std::vector<Deck*> v; for (int i = 0; i < n; i++) v.push_back(decks[i]); if (props->getBoolValue("float", false)) v.push_back(decks[4]); return v; }
     std::string freeView() { auto act = active(); for (auto& v : views()) { bool used = false; for (auto* d : act) used |= d->cur == v.id; if (!used) return v.id; } return "rack"; }
     void place(Deck& d, const std::string& v) { d.place(v); props->setValue("deck" + juce::String(d.id), juce::String(v)); afterPlace(d); }
-    void show(Deck& d, const std::string& v) {
+    void show(Deck& d, const std::string& vIn) {
+        std::string v = vIn; if (v == "mod") { InstView::openModulation() = true; v = "inst"; }   // decks saved before Modulation moved into the Instrument view
         Deck* other = nullptr; for (auto* o : active()) if (o != &d && o->cur == v) other = o; const std::string prev = d.cur;
         if (d.cur == v) return; place(d, v);
         if (other) place(*other, !prev.empty() && prev != v ? prev : freeView());   // the two decks swap views
     }
-    void gotoView(const std::string& to, const std::string& from) {
+    void gotoView(const std::string& toIn, const std::string& from) {
+        std::string to = toIn; if (to == "mod") { InstView::openModulation() = true; to = "inst"; }   // Modulation is a page of the Instrument view
         auto act = active(); for (auto* d : act) if (d->cur == to) return;
         Deck* src = nullptr; for (auto* d : act) if (d->cur == from) src = d;
         Deck* target = act.size() == 1 ? act[0] : nullptr; if (!target) for (auto* d : act) if (d != src && d->id == "B") target = d; if (!target) for (auto* d : act) if (d != src) { target = d; break; }
@@ -833,7 +835,6 @@ private:
         if (v == "design") return std::make_unique<DesignView>(doc);
         if (v == "lab") return std::make_unique<LabView>(doc);
         if (v == "lib") return std::make_unique<LibView>(doc);
-        if (v == "mod") return std::make_unique<ModView>(doc);
         if (v == "master") return std::make_unique<MasterView>(doc);
         if (v == "set") return std::make_unique<SettingsView>(doc, ctx);
         return {};
@@ -1236,7 +1237,7 @@ public:
             else if (a == "--channel" && i + 1 < args.size()) { const auto nm = args[++i].unquoted().toStdString(); for (auto& c : m->document().p.channels) if (c.name == nm) m->document().selectChannel(c.id); }
             else if (a == "--export" && i + 1 < args.size()) { auto f = juce::File::getCurrentWorkingDirectory().getChildFile(args[++i].unquoted()); try { m->exportTo(f, true, f.getFileExtension().substring(1).toLowerCase().toStdString()); std::cout << "exported " << f.getFullPathName() << " (" << f.getSize() / 1024 << " KB)\n"; } catch (const std::exception& e) { std::cout << "export failed: " << e.what() << "\n"; } }
             else if (a == "--views" && i + 1 < args.size()) { auto v = args[++i];   // e.g. 23: Song over Mixer (rack, roll, song, mixer, inst, design, lab, lib, set), or names: mod,master
-                if (v.containsChar(',')) { auto idx = [](const juce::String& s) { for (size_t k = 0; k < ui::views().size(); k++) if (s == juce::String(ui::views()[k].id)) return (int)k; return -1; };
+                if (v.containsChar(',')) { auto idx = [](juce::String s) { if (s == "mod") { ui::InstView::openModulation() = true; s = "inst"; } for (size_t k = 0; k < ui::views().size(); k++) if (s == juce::String(ui::views()[k].id)) return (int)k; return -1; };
                     va = idx(v.upToFirstOccurrenceOf(",", false, false)); vb = idx(v.fromFirstOccurrenceOf(",", false, false)); }
                 else { va = v.substring(0, 1).getIntValue(); vb = v.substring(1, 2).getIntValue(); } }
             else if (a == "--mixer-back") ui::MixerView::startBack() = true;   // snapshots of the back panel

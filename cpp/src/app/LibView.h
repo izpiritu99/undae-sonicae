@@ -34,7 +34,15 @@ private:
         void paint(juce::Graphics& g) override { auto r = nameR.toFloat(); g.setColour(isMouseOver() && nameR.contains(getMouseXYRelative()) ? mix(ACCENT, BG3, 0.22f) : BG3); g.fillRoundedRectangle(r, RAD() * 0.6f);
             g.setColour(TEXT); g.setFont(font(FS)); g.drawText(name, nameR.reduced(9, 0).withTrimmedRight(textW(font(FS * 0.88f), sub) + 8), juce::Justification::centredLeft, true); g.setColour(DIM); g.setFont(font(FS * 0.88f)); g.drawText(sub, nameR.reduced(9, 0), juce::Justification::centredRight, true); }
         void mouseMove(const juce::MouseEvent&) override { repaint(); } void mouseExit(const juce::MouseEvent&) override { repaint(); }
-        void mouseUp(const juce::MouseEvent& e) override { if (nameR.contains(e.getPosition()) && !e.mouseWasDraggedSinceMouseDown()) o->audition(*this); }
+        // left-click: hear it; right-click: what to do with it
+        void mouseUp(const juce::MouseEvent& e) override {
+            if (!nameR.contains(e.getPosition()) || e.mouseWasDraggedSinceMouseDown()) return;
+            if (!e.mods.isPopupMenu()) { o->audition(*this); return; }
+            Menu m; m.head(name); m.item(u8("▶ Play"), [this] { o->audition(*this); });
+            m.item("Add to the Rack as a new channel", [this] { rack.onClick(); }); m.item("Use on the selected sampler channel", [this] { sel.onClick(); });
+            if (own) m.item("Remove from library", [this] { del.onClick(); });
+            m.show(atMouse());
+        }
         void mouseDrag(const juce::MouseEvent& e) override { if (e.getDistanceFromDragStart() < 6 || !nameR.contains(e.getMouseDownPosition())) return; if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor(this)) if (!dc->isDragAndDropActive()) { const auto sid = id.empty() ? o->importFile(file) : id; if (!sid.empty()) dc->startDragging("sample:" + juce::String(sid), this); } }
     };
     std::string importFile(const juce::File& f) { auto id = doc.importAudio(f); if (id.empty()) toast("Could not decode " + f.getFileName()); else { doc.dirty = true; } return id; }

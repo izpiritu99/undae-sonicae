@@ -78,7 +78,7 @@ private:
     std::optional<std::pair<double, double>> songSel;   // time selection (bars)
     Btn menuB{ u8("☰") }, arrMore{ u8("▾") }, autoB{ "+ Automation" }, trackB{ "+ Track" }, zoomOut{ u8("−") }, zoomIn{ "+" }, copyB{ "Copy" }, pasteB{ "Paste" }, dupB{ "Dup" }, delB{ "Del" };
     Seg tools{ { "", "", "", "", "", "", "", "", "" }, { "draw", "paint", "erase", "mute", "slip", "slice", "select", "zoom", "playfrom" } };
-    Cap snapL{ "Snap" }, arrL{ "Arrangement" }; juce::ComboBox snapBox, arrBox; juce::ScrollBar hbar{ false }, vbar{ true };
+    Cap snapL{ "Snap" }, arrL{ "Arrangement" }; Combo snapBox, arrBox; juce::ScrollBar hbar{ false }, vbar{ true };
 
     double songSnap() const { return doc.pd("songSnap", 1); }
     double barSec() const { return doc.p.bar() * doc.p.secondsPerTick(); }

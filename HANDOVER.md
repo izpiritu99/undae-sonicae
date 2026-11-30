@@ -1283,7 +1283,7 @@ Built and tested on Windows (self-test passes; each item committed on `windows`)
   Original designs; each has a behavioural self-test check.
 - **Universal modulation**: `Project::mods` (LFOs and envelope followers, saved as "mods"), applied every block by
   `Graph::applyMods` to any target id (bus / channel level and pan, effect parameters) on top of automation, exports
-  included. Right-click any knob or fader › Modulate with...; the Modulation view (10th view, `ModView.h`). Not yet:
+  included. Right-click any knob or fader › Modulate with...; the Modulation page of the Instrument view (`ModView.h`, embedded by `InstView`; a deck saved on "mod" opens it). Not yet:
   plug-in parameters and synth parameters as targets (they need target ids), a modulation ring on modulated knobs.
   The Electron edition ignores "mods" (and may drop them when it saves).
 
@@ -1296,7 +1296,7 @@ The owner asked for the plan's items except network sync (on hold). Built and te
    (`modulatedTargets()`).
 2. **Back panel** (Mixer › Back): IN / SIDE / OUT jacks per bus; drag OUT → IN for a send (or the master link), OUT →
    SIDE for a side-chain key; right-click a jack to remove. Snapshot: `--mixer-back`.
-3. **Mastering page** (11th view, `MasterView.h`, engine `Album.h`): songs in order (project files, rendered afresh),
+3. **Mastering page** (10th view, `MasterView.h`, engine `Album.h`): songs in order (project files, rendered afresh),
    gain and gap each, one chain for all, LUFS target (BS.1770) per song or for the album, a look-ahead ceiling,
    WAV / FLAC with title / artist tags. Exports on a background thread.
 4. **Chunks**: Song › Arrangement: "Each arrangement keeps its own mixer" (`arrMixer`, `Arr.mixer`) and "Switch while
@@ -1319,3 +1319,19 @@ The owner asked for the plan's items except network sync (on hold). Built and te
 
 Checked by snapshots (`--views mod,master`, `--views mixer,inst`, `--mixer-back`), not yet by a person: a real video
 file, Link mode with a hardware controller, the analog effects by ear, the cross-fader with a controller.
+
+### Owner feedback, 2026-11-30
+
+- **Modulation** moved from its own deck tab into the Instrument view (Instrument | Modulation tabs at its top).
+  `gotoView("mod")` and `show(deck, "mod")` map to "inst" with `InstView::openModulation()` set.
+- **Graphical EQ** (`EqGraph.h`): Parametric EQ (7 bands: low cut, low shelf, 3 peaks, high shelf, high cut) and EQ
+  (3 bands) in the Mixer's effect cards and in Sound Design. The curve is the RBJ / Butterworth response the engine uses;
+  the spectrum is the slot's output (`Eq` and `ParamEq` feed `MeterTap::forSlot` through `feedTap`). Left-drag:
+  frequency and gain (Shift fine); wheel: Q or slope; double-click: reset; right-click a band: its menu; right-click
+  elsewhere: reset all. Dragging a cut band that is off turns it on at 12 dB/oct.
+- **Sound Design**: "Your own audio file…" is first in "Start from"; Sound Design's scratch sounds ("design:*") no longer
+  appear among imported sounds (that was the "★ Preview" entry).
+- **Left and right click differ**: `Btn` ignores a right-click unless it has `onRight`; every drop-down list is a
+  `Combo` (Theme.h) whose own popup chooses on left-click and calls `onPreview` on right-click (sound lists play the
+  sound and stay open; other lists do nothing); `Menu::sound` gives menus the same for sounds (Rack add / Sound menus).
+  Library rows: left-click plays, right-click opens a menu (Play, add to Rack, use on the selected channel, remove).

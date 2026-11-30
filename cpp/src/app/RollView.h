@@ -90,7 +90,7 @@ private:
     static std::vector<us::Note>& clipboard() { static std::vector<us::Note> c; return c; }
 
     Doc& doc; std::set<std::string> sel; std::set<int> keysDown; int barH = 40; std::string lastCh;
-    juce::ComboBox chanBox, snapBox, stampBox, rootBox, scaleBox; Cap snapL{ "Snap" }, keyL{ "Key" };
+    Combo chanBox, snapBox, stampBox, rootBox, scaleBox; Cap snapL{ "Snap" }, keyL{ "Key" };
     Seg tools{ { "", "", "", "", "", "", "", "", "" }, { "draw", "paint", "select", "slice", "erase", "mute", "zoom", "playfrom", "pan" } };
     Btn slideB{ "Slide" }, lockB{ "Snap to scale" }, loopB{ "Loop" }, ghostB{ "Ghost" }, followB{ "Follow" }, toolsB{ u8("Tools ▾") }, zoomOut{ u8("−") }, zoomIn{ "+" };
     Btn allB{ "All" }, copyB{ "Copy" }, pasteB{ "Paste" }, dupB{ "Dup" }, delB{ "Del" };

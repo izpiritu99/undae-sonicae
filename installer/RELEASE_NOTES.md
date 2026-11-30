@@ -1,6 +1,14 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
+## Since 0.5.0 (for the next release)
+
+- **Graphical EQ**: the Parametric EQ and EQ show their curve over the live spectrum; drag the numbered bands, use the
+  mouse wheel for width, right-click a band for its options.
+- **Modulation** now lives in the Instrument view (Instrument | Modulation tabs) instead of its own tab.
+- **Sound lists**: right-click a sound to hear it before choosing it (Sound Design, sampler, Rack, Audio Lab);
+  "Your own audio file…" is first in Sound Design. Right-click never repeats a left-click any more.
+
 ## What's new in 0.5.0
 
 - **Back panel**: Mixer › Back turns the strips round; drag cables from OUT to IN for sends, to SIDE for side-chain keys.

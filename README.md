@@ -63,11 +63,13 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   mastering and more).
 - **Universal modulation**: LFOs (free or synced), envelope followers, MIDI controllers, velocity and step sequences
   that move any knob or fader (levels, pans, effect and plug-in parameters), each target with its own depth;
-  right-click a control › Modulate with…, and the Modulation view.
+  right-click a control › Modulate with…, and the Instrument view’s Modulation page.
 - **Mastering page**: an album of songs in order, one mastering chain, loudness matching (LUFS) and a ceiling, exported
   as WAV or FLAC with tags.
 - **Your actions and scripts**: named sequences of commands, or JavaScript over the project, each on its own key.
 - **Analog emulations**: tape machine, opto / bus (VCA) / FET compressors, spring and plate reverbs, passive EQ.
+- **Graphical EQ**: the Parametric EQ and EQ show their response curve over the live spectrum; drag the numbered
+  bands (frequency and gain), wheel for width or slope, right-click a band for its menu.
 - **Built-in effects**: EQ, parametric and dynamic EQ, filter, auto-filter, compressor, multiband, limiter, gate,
   transient shaper, de-esser, saturator, distortion, amp, lo-fi, bitcrush, reverb, Vault (FDN) reverb, IR reverb,
   delays (plain, tempo, multi-tap), chorus, ensemble, phaser, flanger, rotary speaker, auto-pan, trance gate, ring mod,

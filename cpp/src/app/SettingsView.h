@@ -98,7 +98,7 @@ private:
     void note(const juce::String& text) { RowR r; r.full = true; r.hint = text; cards.back().rows.push_back(r); }
     void up(const char* k, const juce::var& v, bool reapply = true) { P().setValue(k, v); P().saveIfNeeded(); if (reapply && doc.prefsChanged) doc.prefsChanged(); }
     juce::ComboBox* sel(std::vector<std::pair<juce::String, juce::String>> opts, const juce::String& cur, std::function<void(const juce::String&)> fn) {
-        auto* c = own(new juce::ComboBox()); for (size_t i = 0; i < opts.size(); i++) c->addItem(opts[i].second, (int)i + 1);
+        auto* c = own(new Combo()); for (size_t i = 0; i < opts.size(); i++) c->addItem(opts[i].second, (int)i + 1);
         for (size_t i = 0; i < opts.size(); i++) if (opts[i].first == cur) c->setSelectedItemIndex((int)i, juce::dontSendNotification);
         c->onChange = [c, opts, fn] { const int i = c->getSelectedItemIndex(); if (i >= 0) fn(opts[(size_t)i].first); }; return c;
     }

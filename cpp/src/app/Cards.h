@@ -8,12 +8,14 @@ namespace ui {
 
 // a label over a list (.pick)
 struct Pick : juce::Component {
-    Cap l; juce::ComboBox box; std::vector<juce::String> values; std::function<void(const juce::String&)> onPick;
+    Cap l; Combo box; std::vector<juce::String> values; std::function<void(const juce::String&)> onPick;
     Pick(const juce::String& label, std::vector<std::pair<juce::String, juce::String>> opts, const juce::String& cur) : l(label, FS * 0.78f) {
         addAndMakeVisible(l); addAndMakeVisible(box);
         for (size_t i = 0; i < opts.size(); i++) { box.addItem(opts[i].second, (int)i + 1); values.push_back(opts[i].first); }
         set(cur); box.onChange = [this] { const int i = box.getSelectedItemIndex(); if (i >= 0 && onPick) onPick(values[(size_t)i]); };
     }
+    // right-click an item in the open list: hear it (sound lists), without choosing it
+    void previewWith(std::function<void(const juce::String&)> fn) { box.onPreview = [this, fn](int id) { if (id >= 1 && id <= (int)values.size()) fn(values[(size_t)id - 1]); }; }
     void set(const juce::String& v) { for (size_t i = 0; i < values.size(); i++) if (values[i] == v) { box.setSelectedItemIndex((int)i, juce::dontSendNotification); return; } box.setSelectedItemIndex(-1, juce::dontSendNotification); }
     void resized() override { auto r = getLocalBounds(); l.setBounds(r.removeFromTop(16)); r.removeFromTop(3); box.setBounds(r.removeFromTop(CTL())); }
     static int height() { return 16 + 3 + CTL(); }

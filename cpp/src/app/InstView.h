@@ -6,6 +6,7 @@
 #include <complex>
 #include "Cards.h"
 #include "Doc.h"
+#include "ModView.h"
 #include "PlugUI.h"
 #include "Presets.h"
 #include "Theme.h"
@@ -52,16 +53,32 @@ public:
         vol.onChange = [this](double v) { if (auto* c = doc.chan()) { c->vol = v; doc.live(); doc.autoWrite("ch:" + c->id + ":vol", v); } }; vol.onDone = [this] { doc.commit(); };
         pan.onChange = [this](double v) { if (auto* c = doc.chan()) { c->pan = v; doc.live(); doc.autoWrite("ch:" + c->id + ":pan", v); } }; pan.onDone = [this] { doc.commit(); };
         testB.sm = true; testB.onClick = [this] { if (auto* c = doc.chan()) { const int n = c->type == "synth" ? 60 : c->root; doc.eng.noteOn(c->id, n, 0.85); juce::Timer::callAfterDelay(600, [this, id = c->id, n] { doc.eng.noteOff(id, n); }); } };
-        rebuild();
+        // two pages: the instrument, and the project's modulators (LFOs, followers, step sequences...)
+        for (auto* b : { &pageInst, &pageMod }) addAndMakeVisible(b);
+        pageInst.setTooltip("This channel's instrument, arpeggiator and MIDI transformer"); pageMod.setTooltip("Modulators: LFOs, envelope followers, step sequences and MIDI sources that move any knob or fader");
+        pageInst.onClick = [this] { setPage(false); }; pageMod.onClick = [this] { setPage(true); };
+        rebuild(); setPage(std::exchange(openModulation(), false));
     }
     ~InstView() override { doc.removeChangeListener(this); }
-    void resized() override { cv.setBounds(getLocalBounds()); }
+    // set by "Modulate with..." before it shows this view: open on the Modulation page
+    static bool& openModulation() { static bool b = false; return b; }
+    void setPage(bool mod) {
+        modPage = mod; pageInst.setOn(!mod); pageMod.setOn(mod);
+        if (mod && !modView) { modView = std::make_unique<ModView>(doc); addChildComponent(*modView); }
+        cv.setVisible(!mod); if (modView) modView->setVisible(mod); resized();
+    }
+    void resized() override {
+        auto r = getLocalBounds(); auto top = r.removeFromTop(juce::roundToInt(CTL() * 1.2f)).reduced(8, 3);
+        pageInst.setBounds(top.removeFromLeft(pageInst.idealWidth())); top.removeFromLeft(4); pageMod.setBounds(top.removeFromLeft(pageMod.idealWidth()));
+        cv.setBounds(r); if (modView) modView->setBounds(r);
+    }
 
 private:
     Doc& doc; CardView cv; bool hasHead = false; std::string shown;
+    Btn pageInst{ "Instrument", Btn::Tab, "inst" }, pageMod{ "Modulation", Btn::Tab, "mod" }; bool modPage = false; std::unique_ptr<ModView> modView;
     struct Dot : juce::Component { juce::Colour c; void paint(juce::Graphics& g) override { g.setColour(c); g.fillEllipse(getLocalBounds().toFloat()); } } dot;
     struct Tag : Cap { void paint(juce::Graphics& g) override { g.setColour(BG3); g.fillRoundedRectangle(getLocalBounds().toFloat(), getHeight() / 2.f); Cap::paint(g); } } tag;
-    Btn nameB{ "" }, testB{ u8("▶ Test") }; Cap busL{ "Bus" }; juce::ComboBox busBox; Knob vol{ "Vol", 0, 1.25, 0.8 }, pan{ "Pan", -1, 1, 0 };
+    Btn nameB{ "" }, testB{ u8("▶ Test") }; Cap busL{ "Bus" }; Combo busBox; Knob vol{ "Vol", 0, 1.25, 0.8 }, pan{ "Pan", -1, 1, 0 };
 
     us::Channel* ch() { return doc.chan(); }
     us::SynthP* sp() { auto* c = ch(); return c && c->synth ? &*c->synth : nullptr; }
@@ -108,6 +125,7 @@ private:
         Opts opts; bool found = false; for (auto& s : doc.bank.kit()) { opts.push_back({ s->id, juce::String(s->name) }); found |= s->id == c->sample; } for (auto& s : doc.bank.imported()) { opts.push_back({ s->id, u8("★ ") + juce::String(s->name) }); found |= s->id == c->sample; }
         if (!found) opts.insert(opts.begin(), { juce::String(c->sample), "(missing sample)" });
         auto* p = new Pick({}, opts, juce::String(c->sample)); p->onPick = [this](const juce::String& v) { if (auto* x = ch()) { x->sample = v.toStdString(); doc.commit(); } }; G.add(p, 170, Pick::height());
+        p->previewWith([this](const juce::String& v) { doc.eng.previewSample(v.toStdString()); });
         G.button(u8("Upload audio…"), [this] { upload(); }, true);
         G.button(u8("Detect pitch → root"), [this] { detect(); })->setTooltip("Analyse the sample so it plays in tune across the keyboard");
         G.note(u8("Any audio you upload becomes this channel’s instrument: it is re-pitched across the piano roll from its root note."));
@@ -339,7 +357,7 @@ private:
         const Opts dsts = { { "none", u8("—") }, { "pitch", "Pitch" }, { "cutoff", "Filter 1 cutoff" }, { "res", "Filter 1 reso" }, { "cutoff2", "Filter 2 cutoff" }, { "amp", "Amplitude" }, { "pan", "Pan" }, { "fm", "FM amount" }, { "ring", "Ring mod" }, { "morph", "Wave morph" }, { "oscA", "Osc A level" }, { "oscB", "Osc B level" }, { "oscC", "Osc C level" }, { "sub", "Sub level" }, { "noise", "Noise level" }, { "lfo1rate", "LFO 1 rate" }, { "lfo2rate", "LFO 2 rate" }, { "lfo3rate", "LFO 3 rate" } };
         if (s.mod.size() < 8) s.mod.resize(8);
         for (size_t k = 0; k < 8; k++) {
-            struct MRow : juce::Component { juce::ComboBox a, b; Cap arrow{ u8("→"), FS }; std::unique_ptr<Knob> amt; void resized() override { auto r = getLocalBounds(); const int kw = amt->idealWidth(); amt->setBounds(r.removeFromRight(kw)); r.removeFromRight(6); const int w = (r.getWidth() - 20) / 2; a.setBounds(r.removeFromLeft(w).withSizeKeepingCentre(w, CTL())); arrow.setBounds(r.removeFromLeft(20)); arrow.setJustificationType(juce::Justification::centred); b.setBounds(r.withSizeKeepingCentre(r.getWidth(), CTL())); } };
+            struct MRow : juce::Component { Combo a, b; Cap arrow{ u8("→"), FS }; std::unique_ptr<Knob> amt; void resized() override { auto r = getLocalBounds(); const int kw = amt->idealWidth(); amt->setBounds(r.removeFromRight(kw)); r.removeFromRight(6); const int w = (r.getWidth() - 20) / 2; a.setBounds(r.removeFromLeft(w).withSizeKeepingCentre(w, CTL())); arrow.setBounds(r.removeFromLeft(20)); arrow.setJustificationType(juce::Justification::centred); b.setBounds(r.withSizeKeepingCentre(r.getWidth(), CTL())); } };
             auto* row = new MRow(); row->addAndMakeVisible(row->a); row->addAndMakeVisible(row->b); row->addAndMakeVisible(row->arrow);
             for (size_t i = 0; i < srcs.size(); i++) row->a.addItem(srcs[i].second, (int)i + 1); for (size_t i = 0; i < dsts.size(); i++) row->b.addItem(dsts[i].second, (int)i + 1);
             for (size_t i = 0; i < srcs.size(); i++) if (srcs[i].first == juce::String(s.mod[k].src)) row->a.setSelectedItemIndex((int)i, juce::dontSendNotification);
@@ -362,6 +380,7 @@ private:
     // any committed change: rebuild after the current event (never inside a control's own callback), keeping the scroll
     bool pending = false;
     void changeListenerCallback(juce::ChangeBroadcaster*) override {
+        if (std::exchange(openModulation(), false)) setPage(true);   // "Modulate with..." while this view is already showing
         if (pending) return; pending = true;
         juce::MessageManager::callAsync([sp = juce::Component::SafePointer<InstView>(this)] { if (!sp) return; sp->pending = false; const auto pos = sp->cv.view.getViewPosition(); sp->rebuild(); sp->cv.view.setViewPosition(pos); });
     }

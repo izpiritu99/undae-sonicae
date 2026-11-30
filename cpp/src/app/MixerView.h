@@ -5,6 +5,7 @@
 #pragma once
 #include <set>
 #include "Doc.h"
+#include "EqGraph.h"
 #include "Keys.h"
 #include "MetersPanel.h"
 #include "PlugUI.h"
@@ -484,6 +485,13 @@ inline void MixerView::FxRack::build() {
             pp->live = [this] { o->doc.live(); }; pp->commit = [this] { o->doc.commit(); };
             pp->change = [this, bid, fid, pp] { choosePlugin(pp, false, [this, bid, fid](const juce::var& slot) { if (auto* x = o->doc.bus(bid)) for (auto& q : x->fx) if (q.id == fid) { q.p.clear(); if (auto* so = slot.getDynamicObject()) q.p = so->getProperties(); } o->doc.commit(); }); };
         } else if (auto* sp = fxSpec(f.type)) {
+            if (EqGraph::handles(f.type)) {   // EQs: drag the bands on the curve (the knobs below follow)
+                auto* eg = addPart(new EqGraph(f.type, fid)); eg->getProperties().set("role", "eqgraph"); eg->getProperties().set("slot", (int)i);
+                eg->slot = [this, bid, fid]() -> const us::FxSlot* { if (auto* x = o->doc.bus(bid)) for (auto& q : x->fx) if (q.id == fid) return &q; return nullptr; };
+                eg->put = [this, bid, fid](const char* k, const juce::var& v) { if (auto* x = o->doc.bus(bid)) for (auto& q : x->fx) if (q.id == fid) q.p.set(juce::Identifier(k), v); o->doc.live(); };
+                eg->moved = [this, bid, fid](const std::string& k, double v) { const std::string t = "fx:" + bid + ":" + fid + ":" + k; lastTouched() = t; o->doc.autoWrite(t, v); };
+                eg->commit = [this] { o->doc.commit(); };
+            }
             for (auto& q : sp->params) {
                 const std::string k = q.k;
                 if (f.type == "tgate" && k == "steps") {   // the gate pattern as 16 step buttons, not a number
@@ -496,13 +504,14 @@ inline void MixerView::FxRack::build() {
                     continue;
                 }
                 if (!q.opts.empty()) {
-                    struct Pick : juce::Component { Cap l; juce::ComboBox c; Pick() { addAndMakeVisible(l); addAndMakeVisible(c); l.setFont(font(FS * 0.78f)); } void resized() override { auto r = getLocalBounds(); l.setBounds(r.removeFromTop(16)); c.setBounds(r.removeFromTop(CTL())); } };
+                    struct Pick : juce::Component { Cap l; Combo c; Pick() { addAndMakeVisible(l); addAndMakeVisible(c); l.setFont(font(FS * 0.78f)); } void resized() override { auto r = getLocalBounds(); l.setBounds(r.removeFromTop(16)); c.setBounds(r.removeFromTop(CTL())); } };
                     auto* pk = addPart(new Pick()); pk->l.setText(q.label, juce::dontSendNotification); pk->getProperties().set("role", "pick"); pk->getProperties().set("slot", (int)i);
                     std::vector<std::pair<std::string, juce::String>> opts;
                     if (q.opts[0] == "@samples") { opts.push_back({ "", "(choose an imported sound)" }); for (auto& sm : o->doc.bank.imported()) opts.push_back({ sm->id, juce::String(sm->name) }); }
                     else if (q.opts[0] == "@buses") { opts.push_back({ "", f.type == "gate" ? "(this bus)" : f.type == "vocoder" ? "(built-in buzz)" : "(choose a bus)" }); for (auto& z : o->doc.p.buses) if (z.id != bid && z.kind != "master") opts.push_back({ z.id, o->doc.busLabel(z.id) + u8(" · ") + juce::String(z.name) }); }
                     else for (auto& op : q.opts) opts.push_back({ op, op == "full" ? "Whole signal" : op == "band" ? "One frequency band" : op == "split" ? "Only the highs" : op == "wide" ? "Whole signal" : op == "mono" ? "Mono below" : op == "song" ? "From the song" : juce::String(op) });
                     for (size_t j = 0; j < opts.size(); j++) pk->c.addItem(opts[j].second, (int)j + 1);
+                    if (q.opts[0] == "@samples") pk->c.onPreview = [this, opts](int j) { if (j >= 2 && j <= (int)opts.size()) o->doc.eng.previewSample(opts[(size_t)j - 1].first); };
                     const auto curV = f.str(q.k, ""); for (size_t j = 0; j < opts.size(); j++) if (opts[j].first == curV) pk->c.setSelectedItemIndex((int)j, juce::dontSendNotification);
                     pk->c.onChange = [this, bid, fid, k, opts, pk] { const int j = pk->c.getSelectedItemIndex(); if (j < 0) return; if (auto* x = o->doc.bus(bid)) for (auto& s : x->fx) if (s.id == fid) s.p.set(juce::Identifier(k), juce::String(opts[(size_t)j].first)); o->doc.commit(); };
                 } else {
@@ -539,6 +548,7 @@ inline void MixerView::FxRack::layout() {
             else if (role == "note") { w = W - 32; h = 70; }
             else if (role == "step") { w = 38; h = c - 4; }
             else if (role == "meters") { w = W - 32; h = static_cast<MetersPanel*>(p)->idealHeight(); }
+            else if (role == "eqgraph") { w = W - 32; h = static_cast<EqGraph*>(p)->idealHeight(); }
             else if (role == "plug") { auto* pp = static_cast<PlugPanel*>(p); pp->setSize(W - 32, 100); w = W - 32; h = pp->idealHeight(); }
             if (x + w > W - 16 && x > 16) { x = 16; cy += rowH + 6; rowH = 0; }
             p->setBounds(x, cy, w, h); x += w + 6; rowH = std::max(rowH, h);

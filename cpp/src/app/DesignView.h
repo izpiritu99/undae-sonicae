@@ -6,6 +6,7 @@
 #include <thread>
 #include "Cards.h"
 #include "Doc.h"
+#include "EqGraph.h"
 #include "PlugUI.h"
 #include "engine/SoundDesign.h"
 
@@ -21,6 +22,8 @@ public:
         autoChk.setButtonText("Play on change"); autoChk.setToggleState(true, juce::dontSendNotification); autoChk.onClick = [this] { autoPlay = autoChk.getToggleState(); };
         saveB.setTooltip("Keep this sound as a sample"); rackB.setTooltip("Save and add as a new channel"); selB.setTooltip("Save this sound and put it on the channel selected in the Rack (it replaces that channel's sample)");
         saveB.onClick = [this] { save(0); }; rackB.onClick = [this] { save(1); }; selB.onClick = [this] { save(2); };
+        startBox.setTooltip("Left-click a name to start from it - right-click to hear it first");
+        startBox.onPreview = [this](int itemId) { const int i = itemId - 2; if (i >= 0 && i < (int)startIds.size()) audition(startIds[(size_t)i]); };
         startBox.onChange = [this] { const int i = startBox.getSelectedItemIndex(); if (i > 0 && i - 1 < (int)startIds.size()) { const auto id = startIds[(size_t)i - 1]; startBox.setSelectedItemIndex(0, juce::dontSendNotification); start(id); } };
         cv.top = &wave; cv.topH = 118; cv.addAndMakeVisible(wave); wave.col = ACCENT;
         build(); render(false);
@@ -31,7 +34,7 @@ public:
 
 private:
     Doc& doc; CardView cv; us::DesignP D; std::string name; std::shared_ptr<us::Sample> out; bool autoPlay = true; int gen = 0;
-    Cap startL{ "Start from" }; juce::ComboBox startBox; std::vector<std::string> startIds; Btn playB{ u8("▶ Play") }, saveB{ "Save to library" }, rackB{ "+ Rack" }, selB{ u8("→ Selected") };
+    Cap startL{ "Start from" }; Combo startBox; std::vector<std::string> startIds; Btn playB{ u8("▶ Play") }, saveB{ "Save to library" }, rackB{ "+ Rack" }, selB{ u8("→ Selected") };
     juce::ToggleButton autoChk; Cap info{ "", FS * 0.88f }; Wave wave; std::unique_ptr<juce::FileChooser> chooser;
     static juce::String pct(double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; }
     static juce::String secs(double v) { return v < 1 ? juce::String(juce::roundToInt(v * 1000)) + "ms" : juce::String(v, 2) + "s"; }
@@ -51,8 +54,8 @@ private:
 
     void startMenu() {
         startBox.clear(juce::dontSendNotification); startIds.clear(); startBox.addItem(u8("— choose —"), 1); int k = 2;
+        startBox.addItem(u8("Your own audio file…"), k++); startIds.push_back("file");   // first, so nobody hunts for it
         for (auto& [n, p] : us::designPresets()) { startBox.addItem(u8("Preset · ") + juce::String(n), k++); startIds.push_back(std::string("p:") + n); }
-        startBox.addItem(u8("Your own audio file…"), k++); startIds.push_back("file");
         for (auto& s : doc.bank.imported()) { startBox.addItem(u8("★ ") + juce::String(s->name), k++); startIds.push_back("s:" + s->id); }
         for (auto& s : doc.bank.kit()) { startBox.addItem(juce::String(s->name), k++); startIds.push_back("s:" + s->id); }
         startBox.setSelectedItemIndex(0, juce::dontSendNotification);
@@ -86,7 +89,7 @@ private:
         G.knob("Level", 0, 1, 0.5, N.level, on([this](double v) { D.noise.level = v; }), none(), false, pct);
         G.card("Layer an existing sample", M.on, [this](bool b) { D.smp.on = b; changed(); });
         std::vector<std::pair<juce::String, juce::String>> own; for (auto& s : doc.bank.imported()) own.push_back({ s->id, u8("★ ") + juce::String(s->name) }); for (auto& s : doc.bank.kit()) own.push_back({ s->id, juce::String(s->name) });
-        G.pick("Sample", own, juce::String(M.id), [this](const juce::String& v) { D.smp.id = v.toStdString(); changed(); }, 150);
+        G.pick("Sample", own, juce::String(M.id), [this](const juce::String& v) { D.smp.id = v.toStdString(); changed(); }, 150)->previewWith([this](const juce::String& v) { doc.eng.previewSample(v.toStdString()); });
         G.button(u8("Upload audio…"), [this] { chooser = std::make_unique<juce::FileChooser>("Upload audio", juce::File::getSpecialLocation(juce::File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
             chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser& fc) { if (!fc.getResult().existsAsFile()) return; auto id = doc.importAudio(fc.getResult()); if (id.empty()) { toast("Could not decode that file"); return; } D.smp.id = id; D.smp.on = true; build(); changed(); }); })->setTooltip("Use one of your own audio files as the layer");
         G.knob("Start", 0, 0.95, 0, M.start, on([this](double v) { D.smp.start = v; }), none(), false, pct);
@@ -124,6 +127,13 @@ private:
             t->dn.onClick = [this, i] { if (i + 1 < D.fx.size()) { std::swap(D.fx[i], D.fx[i + 1]); build(); changed(); } };
             t->rm.onClick = [this, i] { if (i < D.fx.size()) { D.fx.erase(D.fx.begin() + (long)i); build(); changed(); } };
             G.full(t, CTL() - 4);
+            if (EqGraph::handles(f.type)) {   // drag the bands; the knobs below catch up when the drag ends
+                auto* eg = new EqGraph(f.type, {});
+                eg->slot = [this, i]() -> const us::FxSlot* { return i < D.fx.size() ? &D.fx[i] : nullptr; };
+                eg->put = [this, i](const char* k, const juce::var& v) { if (i < D.fx.size()) { D.fx[i].p.set(juce::Identifier(k), v); changed(); } };
+                eg->commit = [sp = juce::Component::SafePointer<DesignView>(this)] { juce::MessageManager::callAsync([sp] { if (sp) sp->build(); }); };
+                G.full(eg, eg->idealHeight());
+            }
             if (f.type == "plugin") {
                 G.note(f.str("name", "Plug-in"));
                 if (auto pl = plugParams.find(f.id); pl != plugParams.end()) for (auto& q : pl->second) {
@@ -162,6 +172,12 @@ private:
         std::thread([this, d, g, finish, sp = juce::Component::SafePointer<DesignView>(this)] { auto s = us::renderDesign(d, doc.bank); juce::MessageManager::callAsync([sp, s, g, finish] { if (sp && g == sp->gen) finish(s); }); }).detach();
     }
     void play() { if (out) doc.eng.previewSample("design:preview"); }
+    // hear a start option without choosing it: a sample as it is, a preset rendered on the spot
+    void audition(const std::string& v) {
+        if (v.rfind("s:", 0) == 0) { doc.eng.previewSample(v.substr(2)); return; }
+        for (auto& [n, p] : us::designPresets()) if (v == std::string("p:") + n) {
+            auto s = us::renderDesign(p, doc.bank); s->id = "design:audition"; s->name = "Audition"; doc.bank.put(s); doc.eng.previewSample(s->id); }
+    }
     void save(int where) {
         if (!out) return;
         ask("Name for this sound", juce::String(name), [this, where](juce::String v) {

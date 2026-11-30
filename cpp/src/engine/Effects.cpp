@@ -59,9 +59,16 @@ struct Smooth {   // live parameter changes glide (setTargetAtTime, 20 ms), so k
     inline double next(double k) { v += (target - v) * k; return v; }
 };
 
+// what an EQ slot outputs, for its graph (the spectrum behind the curve)
+inline void feedTap(MeterTap* t, double sr, const float* L, const float* R, int n) {
+    if (!t) return; t->rate = sr; uint32_t w = t->w.load(std::memory_order_relaxed);
+    for (int i = 0; i < n; i++) { t->l[w % MeterTap::RING] = L[i]; t->r[w % MeterTap::RING] = R[i]; w++; } t->w.store(w, std::memory_order_relaxed);
+}
+
 class Eq : public Effect {
-    Biquad2 a, b, c; double low = 0, mid = 0, midf = 1000, high = 0; bool dirty = true;
+    Biquad2 a, b, c; double low = 0, mid = 0, midf = 1000, high = 0; bool dirty = true; std::shared_ptr<MeterTap> tap;
 public:
+    void attach(const std::string& id) override { tap = MeterTap::forSlot(id); }
     void set(const FxSlot& f) override {
         double l = f.num("low", 0), m = f.num("mid", 0), mf = f.num("midf", 1000), h = f.num("high", 0);
         if (l != low || m != mid || mf != midf || h != high) { low = l; mid = m; midf = mf; high = h; dirty = true; }
@@ -69,6 +76,7 @@ public:
     void process(float* L, float* R, int n) override {
         if (dirty) { a.setType(FilterType::Lowshelf); a.set(sr, 120, 1, low); b.setType(FilterType::Peaking); b.set(sr, midf, 0.9, mid); c.setType(FilterType::Highshelf); c.set(sr, 6000, 1, high); dirty = false; }
         for (int i = 0; i < n; i++) { a.tick(L[i], R[i]); b.tick(L[i], R[i]); c.tick(L[i], R[i]); }
+        feedTap(tap.get(), sr, L, R, n);
     }
 };
 
@@ -292,7 +300,7 @@ inline int slopeOf(const std::string& s) { return s == "12 dB/oct" ? 1 : s == "2
 // Parametric EQ: high-pass, low shelf, three peaks, high shelf, low-pass (RBJ cookbook biquads), output trim.
 class ParamEq : public Effect {
     enum { HP1, HP2, LS, P1, P2, P3, HS, LP1, LP2, NB };
-    Biquad2 b[NB]; bool on[NB] = {}; double v[18] = {}; bool dirty = true; double out = 1;
+    Biquad2 b[NB]; bool on[NB] = {}; double v[18] = {}; bool dirty = true; double out = 1; std::shared_ptr<MeterTap> tap;
     static constexpr const char* K[18] = { "hpf", "hps", "lsf", "lsg", "p1f", "p1g", "p1q", "p2f", "p2g", "p2q", "p3f", "p3g", "p3q", "hsf", "hsg", "lpf", "lps", "out" };
 public:
     void set(const FxSlot& f) override {
@@ -314,7 +322,9 @@ public:
         }
         for (int k = 0; k < NB; k++) if (on[k]) for (int i = 0; i < n; i++) b[k].tick(L[i], R[i]);
         if (out != 1) for (int i = 0; i < n; i++) { L[i] *= (float)out; R[i] *= (float)out; }
+        feedTap(tap.get(), sr, L, R, n);
     }
+    void attach(const std::string& id) override { tap = MeterTap::forSlot(id); }
 };
 
 // De-esser: the level above `freq` (2nd-order high-pass of the mono sum, fast peak follower) drives a gain reduction of

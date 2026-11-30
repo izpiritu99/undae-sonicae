@@ -169,7 +169,7 @@ SampleBank::SampleBank() {
 void SampleBank::put(SampleRef s) { auto m = std::make_shared<Map>(*map.load()); (*m)[s->id] = std::move(s); map.store(std::move(m)); }
 SampleRef SampleBank::get(const std::string& id) const { auto m = map.load(); auto it = m->find(id); return it == m->end() ? nullptr : it->second; }
 std::vector<SampleRef> SampleBank::kit() const { auto m = map.load(); std::vector<SampleRef> v; for (auto& id : order) v.push_back(m->at(id)); return v; }
-std::vector<SampleRef> SampleBank::imported() const { auto m = map.load(); std::vector<SampleRef> v; for (auto& [id, s] : *m) if (s->group == "Project") v.push_back(s); return v; }
+std::vector<SampleRef> SampleBank::imported() const { auto m = map.load(); std::vector<SampleRef> v; for (auto& [id, s] : *m) if (s->group == "Project" && id.rfind("design:", 0) != 0) v.push_back(s); return v; }   // not Sound Design's scratch sounds
 SampleRef SampleBank::add(const std::string& id, const std::string& name, const juce::MemoryBlock& bytes) {
     juce::AudioFormatManager fm; fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> rd(fm.createReaderFor(std::make_unique<juce::MemoryInputStream>(bytes, false)));
