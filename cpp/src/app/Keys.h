@@ -23,6 +23,7 @@ inline const std::vector<Action>& actions() {
         { "exportWav", "Export WAV", "Ctrl+R", "global" }, { "exportComp", "Export MP3", "Ctrl+Shift+R", "global" }, { "exportMidi", "Export MIDI", "Ctrl+Shift+M", "global" },
         { "undo", "Undo (press again to redo)", "Ctrl+Z", "global" }, { "undoStep", "Undo step by step", "Ctrl+Alt+Z", "global" }, { "redo", "Redo", "Ctrl+Shift+Z", "global" }, { "redo2", "Redo (second key)", "Ctrl+Y", "global" },
         { "time", "Switch time display (bars / minutes)", "Ctrl+Alt+T", "global" }, { "keys", "On-screen keyboard", "Alt+K", "global" },
+        { "userActions", "Your actions and scripts", "Ctrl+Shift+A", "global" },
         { "arr.next", "Next arrangement", "Alt+PageDown", "global" }, { "arr.prev", "Previous arrangement", "Alt+PageUp", "global" },
         { "arr.1", "Arrangement 1", "Ctrl+Alt+1", "global" }, { "arr.2", "Arrangement 2", "Ctrl+Alt+2", "global" }, { "arr.3", "Arrangement 3", "Ctrl+Alt+3", "global" },
         { "arr.4", "Arrangement 4", "Ctrl+Alt+4", "global" }, { "arr.5", "Arrangement 5", "Ctrl+Alt+5", "global" }, { "arr.6", "Arrangement 6", "Ctrl+Alt+6", "global" },

@@ -62,7 +62,7 @@ juce_add_gui_app(UndaeSonicae
   ${US_APPLE_OPTS})
 target_sources(UndaeSonicae PRIVATE src/app/AppMain.cpp src/app/Doc.cpp)
 target_include_directories(UndaeSonicae PRIVATE src/app)
-target_link_libraries(UndaeSonicae PRIVATE us_engine juce::juce_gui_extra juce::juce_audio_utils juce::juce_audio_devices
+target_link_libraries(UndaeSonicae PRIVATE us_engine juce::juce_gui_extra juce::juce_audio_utils juce::juce_audio_devices juce::juce_javascript
   juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 target_compile_definitions(UndaeSonicae PRIVATE JUCE_APPLICATION_NAME_STRING="Undae Sonicae" JUCE_APPLICATION_VERSION_STRING="0.4.0")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -98,7 +98,7 @@ target_compile_definitions(undae-compare PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSE
 juce_add_console_app(undae-selftest PRODUCT_NAME "undae-selftest")
 target_sources(undae-selftest PRIVATE src/render/SelfTest.cpp src/app/Doc.cpp)
 target_include_directories(undae-selftest PRIVATE src src/app)
-target_link_libraries(undae-selftest PRIVATE us_engine juce::juce_events juce::juce_gui_basics juce::juce_recommended_config_flags)
+target_link_libraries(undae-selftest PRIVATE us_engine juce::juce_events juce::juce_gui_basics juce::juce_javascript juce::juce_recommended_config_flags)
 
 juce_add_console_app(undae-plugtest PRODUCT_NAME "undae-plugtest")
 target_sources(undae-plugtest PRIVATE src/render/PlugTest.cpp)

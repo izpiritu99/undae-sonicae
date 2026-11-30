@@ -21,6 +21,7 @@
 #include "InstView.h"
 #include "LabView.h"
 #include "LibView.h"
+#include "Actions.h"
 #include "ModView.h"
 #include "MasterView.h"
 #include "RackView.h"
@@ -421,6 +422,7 @@ public:
             } else if (index == 1) {
                 add("Undo", [&d] { d.undo(); }, keyOf("undo"), d.canUndo()); add("Redo", [&d] { d.redo(); }, keyOf("redo"), d.canRedo());
                 p.addSeparator();
+                add(juce::String("Your Actions and Scripts") + dots, act("userActions"), keyOf("userActions"));
                 add("Automation Lane for Last Touched Control", act("autoLast"), keyOf("autoLast")); add(juce::String("Link Last Touched Control to MIDI") + dots, act("linkLast"), keyOf("linkLast"));
             } else if (index == 2) {
                 for (auto& v : views()) add(v.label, act(juce::String("v.") + v.id), keyOf(juce::String("v.") + v.id));
@@ -537,6 +539,8 @@ public:
     bool keyPressed(const juce::KeyPress& k) override {
         if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent())) return false;
         const auto m = k.getModifiers(); const bool mod = m.isCtrlDown() || m.isCommandDown() || m.isAltDown(); const bool typing = props->getBoolValue("typing", true);
+        if (const auto combo = comboOf(k); combo.isNotEmpty())   // your own actions and scripts come first
+            for (auto& u : loadUserActions(props.get())) if (u.key == combo) { const auto out = runUserAction(u, doc, [this](const juce::String& a) { runAction(a); }); if (out.isNotEmpty()) toast(out.upToFirstOccurrenceOf("\n", false, false)); return true; }
         juce::String id = actionFor(k, "global");
         const int kn = keyNote(k.getKeyCode());
         if (id.isNotEmpty() && !mod && !m.isShiftDown() && typing && kn >= 0 && k.getKeyCode() < 128 && k.getKeyCode() != ' ') id = {};   // a letter that plays a note while typing is on
@@ -547,6 +551,7 @@ public:
     void runAction(const juce::String& id) {
         if (id.startsWith("v.")) { gotoView(id.substring(2).toStdString(), {}); return; }
         if (id == "play") togglePlay(); else if (id == "pause") pauseToggle(); else if (id == "mode") setSong(!doc.song);
+        else if (id == "userActions") showActions();
         else if (id.startsWith("arr.")) {   // arrangements (chunks): straight to one, or the next / previous
             doc.ensureArrs(); const int n = (int)doc.p.arrs.size(); int cur = 0; for (int i = 0; i < n; i++) if (doc.p.arrs[(size_t)i].id == doc.p.arrCur) cur = i;
             const int to = id == "arr.next" ? (cur + 1) % n : id == "arr.prev" ? (cur + n - 1) % n : id.substring(4).getIntValue() - 1;
@@ -930,7 +935,8 @@ private:
             m.item("Remove the video", [this] { doc.p.video.clear(); doc.commit(); });
         }
 #endif
-        m.sep(); m.item("Open the backups folder", [] { backupDir().revealToUser(); });
+        m.sep(); m.item(u8("Your actions and scripts…"), [this] { showActions(); }, true, false, keyOf("userActions"));
+        m.item("Open the backups folder", [] { backupDir().revealToUser(); });
         m.item("Undo", [this] { doc.undo(); }, doc.canUndo(), false, "Ctrl+Z"); m.item("Redo", [this] { doc.redo(); }, doc.canRedo(), false, "Ctrl+Shift+Z");
         m.show(at(&brandB));
     }
@@ -970,6 +976,10 @@ private:
         doc.rec = !doc.rec; recB.setOn(doc.rec); armRecording(); toast(doc.rec ? "Recording armed - press play" : "Recording off");
     }
     void armRecording() { engine.setRecording(doc.rec && props->getBoolValue("recMidi", true)); doc.recAuto = props->getBoolValue("recAuto", true); }
+    void showActions() {
+        auto* p = new ActionsPanel(doc); p->run = [this](const juce::String& a) { runAction(a); };
+        juce::DialogWindow::LaunchOptions o; o.content.setOwned(p); o.dialogTitle = "Your actions and scripts"; o.dialogBackgroundColour = BG2; o.useNativeTitleBar = true; o.resizable = true; o.launchAsync();
+    }
     void showHelp() { juce::DialogWindow::LaunchOptions o; o.content.setOwned(new HelpPanel()); o.dialogTitle = "Keyboard shortcuts"; o.dialogBackgroundColour = BG2; o.useNativeTitleBar = true; o.resizable = true; o.launchAsync(); }
 
     // --- files ---

@@ -11,6 +11,7 @@
 #include "engine/Voices.h"
 #include "engine/Writer.h"
 #include "engine/Album.h"
+#include "app/Actions.h"
 #include "app/Presets.h"
 
 static int fails = 0;
@@ -71,6 +72,17 @@ int main(int argc, char** argv) {
         check(withMod > 11 && withMod < 14.5 && without < 0.5 && kept, "universal modulation: a square LFO (60 %) on the master level swings a steady tone " + std::to_string(withMod) + " dB (12.7 expected; off: " + std::to_string(without) + " dB); modulators survive save and reload");
     }
 
+    {   // your own actions and scripts: a script adds notes and sets a control (one undo step); a step action runs in order
+        auto* pt = doc.patt(); const std::string ch = doc.p.channels[0].id; const size_t before = pt->notes[ch].size(); const double vol0 = doc.bus("master")->vol;
+        ui::UserAction sc; sc.kind = "script"; sc.script = "var c = us.channels()[0].id; for (var b = 0; b < 4; b++) us.addNote(c, b, 0.25, 36, 0.9); us.set('bus:master:vol', 0.5); us.log('bpm ' + us.bpm());";
+        const auto out = ui::runUserAction(sc, doc, [](const juce::String&) {});
+        const size_t added = doc.patt()->notes[ch].size() - before; const double vol1 = doc.bus("master")->vol;
+        doc.undo(); const bool undone = doc.patt()->notes[ch].size() == before && std::abs(doc.bus("master")->vol - vol0) < 1e-9;
+        juce::StringArray ran; ui::UserAction st; st.steps.add("play"); st.steps.add("metro"); st.steps.add("save"); ui::runUserAction(st, doc, [&](const juce::String& a) { ran.add(a); });
+        ui::UserAction bad; bad.kind = "script"; bad.script = "this is not javascript("; const auto err = ui::runUserAction(bad, doc, [](const juce::String&) {});
+        check(added == 4 && std::abs(vol1 - 0.5) < 1e-9 && out.contains("bpm 92") && undone && ran.joinIntoString(",") == "play,metro,save" && err.startsWith("Error"),
+              "your actions and scripts: a script added " + std::to_string(added) + " notes and set the master to " + std::to_string(vol1) + " (undo restores both), steps run in order, a broken script reports an error");
+    }
     {   // chunks: with "each arrangement keeps its own mixer", switching away and back restores that arrangement's mixer
         doc.ensureArrs(); doc.p.arrMixer = true; auto* b1 = doc.bus(doc.p.channels[0].bus); const std::string bid = b1->id; const double v0 = b1->vol;
         b1->vol = 0.33; doc.commit(); const auto first = doc.p.arrCur;
