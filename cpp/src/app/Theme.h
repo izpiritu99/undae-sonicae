@@ -86,7 +86,8 @@ inline const std::map<std::string, std::pair<const char*, bool>>& iconDefs() {
     static const std::map<std::string, std::pair<const char*, bool>> m = {
         { "play", { "M8 5v14l11-7z", true } }, { "stop", { "M6 6h12v12H6z", true } }, { "rec", { "M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z", true } },
         { "metro", { "M9 3h6l4 18H5zM12 16l5-10", false } }, { "undo", { "M8 5L3 10l5 5M3 10h11a5 5 0 0 1 0 10h-4", false } }, { "redo", { "M16 5l5 5-5 5M21 10H10a5 5 0 0 0 0 10h4", false } },
-        { "keys", { "M3 5h18v14H3zM8 5v8M12 5v8M16 5v8M9 13v6M15 13v6", false } }, { "menu", { "M4 6h16M4 12h16M4 18h16", false } }, { "plus", { "M12 5v14M5 12h14", false } },
+        { "keys", { "M3 5h18v14H3zM8 5v8M12 5v8M16 5v8M9 13v6M15 13v6", false } },
+        { "link", { "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2", false } }, { "menu", { "M4 6h16M4 12h16M4 18h16", false } }, { "plus", { "M12 5v14M5 12h14", false } },
         { "draw", { "M4 20l1-4L16 5l3 3L8 19z", false } }, { "select", { "M4 4h4M12 4h4M20 4v4M20 12v4M20 20h-4M12 20H8M4 20v-4M4 12V8", false } },
         { "slice", { "M5 19L19 5M14 5h5v5", false } }, { "erase", { "M7 20h11M5 13l7-8 7 6-6 8H9z", false } },
         { "pan", { "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3", false } },

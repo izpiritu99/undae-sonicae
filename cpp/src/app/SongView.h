@@ -395,6 +395,7 @@ private:
         struct Drag {
             std::string type; float x0 = 0, y0 = 0; std::set<std::string> base, done; std::map<std::string, std::tuple<double, int, double>> orig; std::string id; bool resize = false, moved = false, muteTo = false;
             double minS = 0; int minT = 0, maxT = 0; double off0 = 0, a0 = 0; int track = 0; double x0b = 0, len = 0; std::vector<std::string> made; std::string pat, src, col; size_t lane = 0; int pt = -1;
+            float sx0 = 0, sy0 = 0;   // "pan": the scroll position when the wheel-click drag began
         };
         std::optional<Drag> drag; juce::Rectangle<float> boxR;
         float contentH() const { return RUL + o->doc.p.tracks * o->TH + (o->doc.pb("songAutos", true) ? (float)o->doc.p.autos.size() * AH : 0) + 20; }
@@ -482,6 +483,8 @@ private:
         // --- mouse ---
         void mouseDown(const juce::MouseEvent& e) override {
             grabKeyboardFocus(); auto& D = o->doc; const float x = e.position.x, y = e.position.y; const bool right = e.mods.isPopupMenu(), touch = touchMenu(); drag.reset();
+            if (e.mods.isMiddleButtonDown()) {   // wheel-click (with or without Shift) and drag: move around the timeline, as in the Piano Roll
+                Drag d; d.type = "pan"; d.x0 = x; d.y0 = y; d.sx0 = (float)sx; d.sy0 = (float)sy; drag = d; setMouseCursor(juce::MouseCursor::DraggingHandCursor); return; }
             if (y < RUL) {   // ruler: markers, the time selection, the play marker
                 if (D.pb("songMarkers", true)) for (auto& m : D.p.markers) if (markerRect(m).contains(x, y)) { const auto id = m.id; if (right || touch) markerMenu(id); else { D.songStart = m.t; o->startTick = m.t * D.p.bar(); repaint(); } return; }
                 if (right) return; Drag d; d.type = "ruler"; d.x0 = x; d.a0 = std::max(0.0, o->snap(barAt(x), e.mods.isAltDown())); drag = d; return;
@@ -553,6 +556,7 @@ private:
         }
         void mouseDrag(const juce::MouseEvent& e) override {
             if (!drag) return; auto& d = *drag; auto& D = o->doc; const float x = e.position.x, y = e.position.y;
+            if (d.type == "pan") { sx = d.sx0 - (x - d.x0); sy = d.sy0 - (y - d.y0); updateBars(); repaint(); return; }
             if (d.type == "ruler") { if (std::abs(x - d.x0) < 4 && !d.moved) return; d.moved = true; const double b = std::max(0.0, o->snap(barAt(x), e.mods.isAltDown())); o->songSel = std::make_pair(std::min(d.a0, b), std::max(d.a0, b)); }
             else if (d.type == "erase") eraseAt(x, y);
             else if (d.type == "mute") muteAt(x, y);
@@ -591,6 +595,7 @@ private:
         }
         void mouseUp(const juce::MouseEvent& e) override {
             if (!drag) return; auto d = *drag; drag.reset(); auto& D = o->doc;
+            if (d.type == "pan") { setMouseCursor(juce::MouseCursor::NormalCursor); return; }
             if (d.type == "ruler") { if (!d.moved) { o->songSel.reset(); D.songStart = std::max(0.0, std::floor(barAt(e.position.x))); } else D.songStart = o->songSel->first; o->startTick = D.songStart * D.p.bar(); }
             else if (d.type == "empty") {   // a click on an empty spot: deselect, or place a clip with the draw tool
                 if (o->tool != "draw") { repaint(); return; }

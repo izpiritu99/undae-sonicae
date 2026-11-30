@@ -242,6 +242,26 @@ private:
     juce::Viewport view; Inner inner;
 };
 
+// --- link mode: a see-through layer over the window while the top bar's Link button is on. A click picks the control
+// under it (knobs, faders, pans: anything with a link target) instead of moving it; the next controller knob moved is
+// linked to it. Already-linked controls get a "CC n" badge. Esc or the Link button ends the mode. ------------------------
+class LinkOverlay : public juce::Component {
+public:
+    std::function<void(juce::Point<int>)> onPick; std::function<void(juce::Graphics&)> paintBadges;
+    juce::String status; juce::Rectangle<int> picked;
+    LinkOverlay() { setWantsKeyboardFocus(false); }
+    void paint(juce::Graphics& g) override {
+        g.setColour(ACCENT.withAlpha(0.05f)); g.fillAll();
+        if (paintBadges) paintBadges(g);
+        if (!picked.isEmpty()) { auto r = picked.toFloat().expanded(4); for (int i = 3; i >= 1; i--) { g.setColour(ACCENT.withAlpha(0.12f * i)); g.drawRoundedRectangle(r.expanded((float)(4 - i) * 2), RAD(), 2); } g.setColour(ACCENT); g.drawRoundedRectangle(r, RAD(), 2); }
+        const auto f = fontB(FS); const int w = std::min(getWidth() - 20, textW(f, status) + 40), h = (int)(CTL() * 1.2f);
+        juce::Rectangle<float> b((float)(getWidth() - w) / 2, (float)getHeight() - h - 18, (float)w, (float)h);
+        g.setColour(BG2.withAlpha(0.95f)); g.fillRoundedRectangle(b, RAD()); g.setColour(ACCENT); g.drawRoundedRectangle(b.reduced(0.5f), RAD(), 1.5f);
+        g.setColour(TEXT); g.setFont(f); g.drawFittedText(status, b.toNearestInt().reduced(12, 2), juce::Justification::centred, 2);
+    }
+    void mouseDown(const juce::MouseEvent& e) override { if (onPick) onPick(e.getPosition()); }
+};
+
 // --- the record dialog: what to capture --------------------------------------------------------------------------------------
 class RecordPanel : public juce::Component {
 public:
@@ -249,14 +269,16 @@ public:
     RecordPanel(Doc& d) : doc(d) {
         auto add = [this](juce::ToggleButton& t, const char* key, bool def, const char* label) { t.setButtonText(label); t.setToggleState(doc.pb(key, def), juce::dontSendNotification); addAndMakeVisible(t); };
         add(midi, "recMidi", true, "Notes (MIDI)"); add(audio, "recAudio", true, "Microphone / line audio"); add(autoB, "recAuto", true, "Automation"); add(loop, "loopRec", true, "Loop record");
+        add(blend, "recBlend", true, "Blend recorded notes");
         for (auto* b : { &cancelB, &armB }) addAndMakeVisible(b); armB.primary = true;
         cancelB.onClick = [this] { if (onCancel) onCancel(); };
         armB.onClick = [this] { if (!midi.getToggleState() && !audio.getToggleState() && !autoB.getToggleState()) { toast("Tick at least one thing to record"); return; }
-            doc.setp("recMidi", midi.getToggleState()); doc.setp("recAudio", audio.getToggleState()); doc.setp("recAuto", autoB.getToggleState()); doc.setp("loopRec", loop.getToggleState()); if (onArm) onArm(); };
-        setSize(460, 330);
+            doc.setp("recMidi", midi.getToggleState()); doc.setp("recAudio", audio.getToggleState()); doc.setp("recAuto", autoB.getToggleState()); doc.setp("loopRec", loop.getToggleState()); doc.setp("recBlend", blend.getToggleState()); if (onArm) onArm(); };
+        setSize(460, 390);
     }
     void resized() override {
         int y = 46; for (auto* t : { &midi, &audio, &autoB }) { t->setBounds(16, y, getWidth() - 32, 22); y += 64; } loop.setBounds(16, y + 6, getWidth() - 32, 22);
+        blend.setBounds(16, loop.getBottom() + 40, getWidth() - 32, 22);
         armB.setBounds(getWidth() - 16 - 130, getHeight() - 16 - CTL(), 130, CTL()); cancelB.setBounds(armB.getX() - 8 - 90, armB.getY(), 90, CTL());
     }
     void paint(juce::Graphics& g) override {
@@ -266,9 +288,10 @@ public:
         int y = 70; for (auto* h : hints) { g.drawFittedText(h, 42, y, getWidth() - 58, 34, juce::Justification::topLeft, 2); y += 64; }
         g.setColour(LINE); g.fillRect(16, loop.getY() - 6, getWidth() - 32, 1);
         g.setColour(DIM); g.drawFittedText("Keep cycling and layer each pass (audio passes become stacked takes). Off: record one pass, then stop.", 42, loop.getBottom() + 2, getWidth() - 58, 34, juce::Justification::topLeft, 2);
+        g.drawFittedText("On: new notes are added to the ones already there. Off: the first note you play on a channel clears its old notes in the pattern (undo brings them back).", 42, blend.getBottom() + 2, getWidth() - 58, 34, juce::Justification::topLeft, 2);
     }
 private:
-    Doc& doc; juce::ToggleButton midi, audio, autoB, loop; Btn cancelB{ "Cancel" }, armB{ "Arm recording" };
+    Doc& doc; juce::ToggleButton midi, audio, autoB, loop, blend; Btn cancelB{ "Cancel" }, armB{ "Arm recording" };
 };
 
 // --- the window's content ---------------------------------------------------------------------------------------------------
@@ -424,6 +447,7 @@ public:
     void audioDeviceStopped() override {}
     // test hooks
     void startPlaying() { togglePlay(); }
+    void linkModeForTest() { setLinkMode(true); if (!doc.p.channels.empty()) { us::Link l; l.id = us::newId(); l.target = "bus:" + doc.p.buses.back().id + ":pan"; l.cc = 21; doc.p.links.push_back(l); } }
     void armAudioRecording() { doc.rec = true; props->setValue("recAudio", true); for (auto& b : doc.p.buses) if (b.kind != "master") { b.arm = true; if (b.input.empty()) b.input = "1"; break; } doc.song = true; recB.setOn(true); }
     void stopAndReport() {
         if (engine.isPlaying()) stopTransport();
@@ -518,7 +542,7 @@ public:
         else if (id == "midiSet") { SettingsView::startTab() = "midi"; gotoView("set", {}); } else if (id == "songInfo") { SettingsView::startTab() = "project"; gotoView("set", {}); }
         else if (id == "manual") showHelp();
         else if (id == "closeAll") { juce::PopupMenu::dismissAllActiveMenus(); props->setValue("float", false); keysC.floating = false; props->setValue("keysFloat", false); layoutDecks(); resized(); }
-        else if (id == "closeWin") { learning.clear(); if (juce::PopupMenu::dismissAllActiveMenus()) return; if (props->getBoolValue("float", false)) { props->setValue("float", false); layoutDecks(); } }
+        else if (id == "closeWin") { learning.clear(); if (linkMode) { setLinkMode(false); return; } if (juce::PopupMenu::dismissAllActiveMenus()) return; if (props->getBoolValue("float", false)) { props->setValue("float", false); layoutDecks(); } }
     }
 
     juce::Image bgImg; juce::String bgPath;
@@ -565,6 +589,7 @@ public:
     void resized() override {
         narrow = getWidth() < 760 || (isTouch() && getHeight() <= 560 && getWidth() < 1000);
         auto r = safeArea(); laidOut = r; layoutTop(r); layoutDecks();
+        linkLayer.setBounds(getLocalBounds()); if (linkMode) linkLayer.toFront(false);
     }
     juce::Rectangle<int> safeArea() const {
         auto r = getLocalBounds();
@@ -585,7 +610,8 @@ private:
 
     // --- top bar ---
     Btn brandB{ {}, Btn::Tb }, playB{ {}, Btn::Big, "play" }, recB{ {}, Btn::Tb, "rec" }, metB{ {}, Btn::Tb, "metro" }, tapB{ "Tap" }, sigB{ "4/4" }, patMore{ u8("⋯"), Btn::Tb }, posB{ {}, Btn::Tb },
-        undoB{ {}, Btn::Tb, "undo" }, redoB{ {}, Btn::Tb, "redo" }, midiB{ {}, Btn::Tb, "midi" }, keysB{ {}, Btn::Tb, "keys" };
+        undoB{ {}, Btn::Tb, "undo" }, redoB{ {}, Btn::Tb, "redo" }, midiB{ {}, Btn::Tb, "midi" }, linkB{ {}, Btn::Tb, "link" }, keysB{ {}, Btn::Tb, "keys" };
+    LinkOverlay linkLayer; bool linkMode = false;
     Seg modeSeg{ { "PAT", "SONG" } }; Field bpm{ true, true }; Cap bpmL{ "BPM" }; juce::ComboBox patBox; Knob pitch{ "Pitch", -12, 12, 0, false, 0.01 };
 #if JUCE_ANDROID
     juce::OpenGLContext gl;
@@ -600,7 +626,7 @@ private:
 #if __has_include("BinaryData.h")
         if (!logo.isValid()) logo = juce::ImageCache::getFromMemory(BinaryData::wordmark_png, BinaryData::wordmark_pngSize);
 #endif
-        for (juce::Component* c : std::initializer_list<juce::Component*>{ &brandB, &playB, &recB, &metB, &modeSeg, &bpm, &bpmL, &tapB, &sigB, &patBox, &patMore, &posB, &pitch, &undoB, &redoB, &midiB, &keysB }) addAndMakeVisible(c);
+        for (juce::Component* c : std::initializer_list<juce::Component*>{ &brandB, &playB, &recB, &metB, &modeSeg, &bpm, &bpmL, &tapB, &sigB, &patBox, &patMore, &posB, &pitch, &undoB, &redoB, &midiB, &linkB, &keysB }) addAndMakeVisible(c);
         brandB.setAlpha(0.01f); brandB.setTooltip("Project menu"); brandB.onClick = [this] { projectMenu(); };
         playB.setTooltip("Play / stop (Space)"); playB.onClick = [this] { togglePlay(); };
         recB.rec = true; recB.setTooltip("Record - choose what to capture, then press play"); recB.onClick = [this] { if (doc.rec) { doc.rec = false; recB.setOn(false); return; } recordDialog(); };
@@ -619,6 +645,20 @@ private:
         pitch.s.setTooltip("Master pitch: transposes every instrument (built-in in cents, plug-ins in whole semitones). Right-click for more.");
         undoB.setTooltip("Undo"); redoB.setTooltip("Redo"); undoB.onClick = [this] { doc.undo(); }; redoB.onClick = [this] { doc.redo(); };
         midiB.setTooltip("MIDI devices"); midiB.onClick = [this] { midiMenu(); };
+        linkB.setTooltip("Link controls to a MIDI controller: click a control, move a knob on the controller; repeat. Esc ends");
+        linkB.onClick = [this] { setLinkMode(!linkMode); };
+        addChildComponent(linkLayer);
+        linkLayer.onPick = [this](juce::Point<int> p) { pickLinkTarget(p); };
+        linkLayer.paintBadges = [this](juce::Graphics& g) {   // "CC n" on every control that has a link
+            for (auto& l : doc.p.links) { auto it = linkedKnobs().find(l.target); if (it == linkedKnobs().end()) continue;
+                for (auto& sp : it->second) if (auto* c = sp.getComponent(); c && c->isShowing()) {
+                    auto r = getLocalArea(c, c->getLocalBounds());
+                    for (auto* p = c->getParentComponent(); p && p != this; p = p->getParentComponent()) r = r.getIntersection(getLocalArea(p, p->getLocalBounds()));   // scrolled out of view: no badge
+                    if (r.getWidth() < 8 || r.getHeight() < 8) continue;
+                    const juce::String t = "CC " + juce::String(l.cc);
+                    const auto f = mono(FS * 0.62f); const int w = textW(f, t) + 8; juce::Rectangle<float> b((float)r.getRight() - w + 2, (float)r.getY() - 4, (float)w, 13);
+                    g.setColour(ACCENT2); g.fillRoundedRectangle(b, 4); g.setColour(ONACC); g.setFont(f); g.drawText(t, b.toNearestInt(), juce::Justification::centred); } }
+        };
         keysB.setTooltip("On-screen keyboard (Alt+K)"); keysB.setOn(props->getBoolValue("keys", false)); keysB.onClick = [this] { runAction("keys"); };
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override {   // scroll over the tempo: 1 BPM per notch, 5 with Shift
@@ -645,7 +685,7 @@ private:
             if (W >= 810 && tight < 3) b.m.items.push_back({ &tapB, tapB.idealWidth() }); b.m.items.push_back({ &sigB, sigB.idealWidth() });
             b.p.items = { { &patBox, W < 860 ? 72 : W < 960 ? 84 : W < 1440 ? 104 : 130 }, { &patMore, c }, { &posB, W < 960 ? 56 : 92 } };
             if (showMeter) b.p.items.push_back({ nullptr, W < 960 ? 58 : W < 1120 ? 72 : W < 1440 ? 100 : 118 }); b.p.items.push_back({ &pitch, pitch.idealWidth() });
-            b.u.items = { { &undoB, c }, { &redoB, c }, { &midiB, c }, { &keysB, c } };
+            b.u.items = { { &undoB, c }, { &redoB, c }, { &midiB, c }, { &linkB, c }, { &keysB, c } };
             return b; };
         auto rowW = [](const Bar& b, const std::vector<G*>& gs, bool brand) { int w = 2 * b.edge - b.gap + (brand ? b.brandW + b.gap : 0); for (auto* g : gs) w += g->w() + b.gap; return w; };
         Bar b; std::vector<std::vector<G*>> rows; int tight = 0;
@@ -764,8 +804,13 @@ private:
         for (auto& l : doc.p.links) if (l.target == target) m.item("Remove link (CC " + juce::String(l.cc) + ", channel " + juce::String(l.ch + 1) + ")", [this, target] { doc.p.links.erase(std::remove_if(doc.p.links.begin(), doc.p.links.end(), [&](auto& x) { return x.target == target; }), doc.p.links.end()); doc.commit(); toast("Controller link removed"); });
     }
     bool onControl(int ch, int cc, int value) {
-        if (!learning.empty()) { const auto t = learning; learning.clear(); us::Link l; l.id = us::newId(); l.target = t; l.ch = ch; l.cc = cc; doc.p.links.push_back(l); doc.commit();
-            auto tg = doc.target(t); toast("Linked CC " + juce::String(cc) + " (channel " + juce::String(ch + 1) + ") to " + (tg ? tg->label : juce::String(t))); applyLink(t, value); return true; }
+        if (!learning.empty()) { const auto t = learning; learning.clear();
+            doc.p.links.erase(std::remove_if(doc.p.links.begin(), doc.p.links.end(), [&](auto& x) { return x.target == t; }), doc.p.links.end());   // a new link replaces the old one
+            us::Link l; l.id = us::newId(); l.target = t; l.ch = ch; l.cc = cc; doc.p.links.push_back(l); doc.commit();
+            auto tg = doc.target(t); const juce::String what = "CC " + juce::String(cc) + " (channel " + juce::String(ch + 1) + ") " + u8("→ ") + (tg ? tg->label : juce::String(t));
+            if (linkMode) { linkLayer.status = "Linked " + what + u8(". Click the next control, or press Esc to finish"); linkLayer.picked = {}; linkLayer.repaint(); }
+            else toast("Linked " + what);
+            applyLink(t, value); return true; }
         bool used = false; for (auto& l : doc.p.links) if (l.cc == cc && l.ch == ch) { applyLink(l.target, value); used = true; } return used;
     }
     void applyLink(const std::string& t, int value) {
@@ -773,6 +818,24 @@ private:
         linkDirty = true;
     }
     bool linkDirty = false;
+    void setLinkMode(bool on) {
+        linkMode = on; linkB.setOn(on); learning.clear(); linkLayer.picked = {};
+        linkLayer.status = u8("Link mode: click a knob, fader or pan, then move a knob on your MIDI controller. Esc ends");
+        linkLayer.setBounds(getLocalBounds()); linkLayer.setVisible(on); if (on) linkLayer.toFront(false);
+        if (!on) toast("Link mode off");
+    }
+    void pickLinkTarget(juce::Point<int> p) {   // the control under the click: a knob's or fader's link target
+        linkLayer.setInterceptsMouseClicks(false, false); auto* hit = getComponentAt(p); linkLayer.setInterceptsMouseClicks(true, true);
+        if (hit == &linkB) { setLinkMode(false); return; }
+        for (auto* c = hit; c && c != this; c = c->getParentComponent()) {
+            std::string t;
+            if (auto* k = dynamic_cast<Knob*>(c)) t = k->link; else if (c->getProperties().contains("link")) t = c->getProperties()["link"].toString().toStdString();
+            if (t.empty()) continue;
+            learning = t; linkLayer.picked = getLocalArea(c, c->getLocalBounds());
+            auto tg = doc.target(t); linkLayer.status = (tg ? tg->label : juce::String(t)) + u8(": now move a knob or fader on your MIDI controller…"); linkLayer.repaint(); return;
+        }
+        linkLayer.status = "That has no remote control. Click a knob, fader or pan (Esc ends link mode)"; linkLayer.picked = {}; linkLayer.repaint();
+    }
 
     // --- menus ---
     void projectMenu() {
@@ -943,9 +1006,12 @@ private:
     // --- recording: notes, audio (one take per armed bus), automation ---
     juce::AudioBuffer<float> recFifoBuf; juce::AbstractFifo recFifo{ 48000 * 8 }; std::atomic<bool> recAudioNow{ false }; std::atomic<int> recIns{ 0 };
     juce::AudioBuffer<float> take; int takeLen = 0; double takeStartTick = 0; double takeRate = 48000; int takeNo = 1; bool waiting = false; double resumeAt = 0; double lastPos = 0;
+    std::set<std::string> recCleared;   // channels whose old notes this take has already replaced
     void drainRecording() {
         auto notes = engine.takeRecorded();
-        if (!notes.empty()) if (auto* pt = doc.patt()) { const int rq = props->getIntValue("recQuant", 0); for (auto& r : notes) { us::Note n; n.id = us::newId(); n.t = rq > 0 ? std::round(r.tick / rq) * rq : r.tick; n.d = r.dur; n.n = r.note; n.v = r.vel; pt->notes[r.ch].push_back(n); } doc.commit(); }
+        if (!notes.empty()) if (auto* pt = doc.patt()) { const int rq = props->getIntValue("recQuant", 0); const bool blend = doc.pb("recBlend", true);
+            for (auto& r : notes) if (!blend && recCleared.insert(r.ch).second) pt->notes[r.ch].clear();   // replace: the take's first note on a channel clears it
+            for (auto& r : notes) { us::Note n; n.id = us::newId(); n.t = rq > 0 ? std::round(r.tick / rq) * rq : r.tick; n.d = r.dur; n.n = r.note; n.v = r.vel; pt->notes[r.ch].push_back(n); } doc.commit(); }
         int s1, n1, s2, n2; const int ready = recFifo.getNumReady();
         if (ready > 0) {
             recFifo.prepareToRead(ready, s1, n1, s2, n2);
@@ -970,6 +1036,7 @@ private:
     void startTransport(bool force = false) {
         if (doc.rec && props->getBoolValue("waitInput", false) && !force && !engine.isPlaying()) { waiting = true; toast(u8("Waiting for you to play a note…")); return; }
         double from = doc.song ? doc.songStart * doc.p.bar() : 0;
+        recCleared.clear();   // "Blend recorded notes" off: each new take clears a channel's old notes once, at its first note
         if (armedAudio()) { recFifo.reset(); takeLen = 0; takeRate = devices.getCurrentAudioDevice() ? devices.getCurrentAudioDevice()->getCurrentSampleRate() : 48000; recAudioNow = true; engine.recordingAudio = true; takeStartTick = from; }
         armRecording(); lastPos = from;
         engine.play(doc.song ? us::Mode::Song : us::Mode::Pattern, doc.pat, from, doc.rec && props->getBoolValue("countIn", false) ? 1 : 0);
@@ -1064,6 +1131,7 @@ public:
             const juce::String a = args[i].unquoted();
             if (a == "--play") play = true;
             else if (a == "--bench-paint") juce::Timer::callAfterDelay(1500, [m] { m->benchPaint(); });
+            else if (a == "--link-mode") juce::Timer::callAfterDelay(800, [m] { m->linkModeForTest(); });   // snapshots of link mode
             else if (a == "--play-at" && i + 1 < args.size()) { play = true; playDelay = args[++i].getDoubleValue(); }   // e.g. after the engine has gone idle
             else if (a == "--record-audio") { m->armAudioRecording(); recTest = true; }
             else if (a == "--quit-after" && i + 1 < args.size()) quitAfter = args[++i].getDoubleValue();
