@@ -87,6 +87,7 @@ struct Project {
     std::vector<Channel> channels; std::vector<Pattern> patterns; std::vector<Bus> buses;
     int tracks = 6; std::vector<Clip> clips; std::vector<AudioClip> audio; std::vector<AutoLane> autos; std::vector<Marker> markers;
     std::vector<Link> links; std::vector<Modulator> mods; std::string rackGroup;
+    std::string video; double videoOffset = 0;   // a video to score to: the file (not embedded) and the song time (s) its start sits at
     struct Arr { std::string id, name; juce::var song, mixer; };   // arrangements: the current one is the song above, the others keep their song (and, with arrMixer, their mixer) as JSON
     std::vector<Arr> arrs; std::string arrCur; bool arrMixer = false;   // arrMixer: each arrangement keeps its own mixer state (chunks / scenes)   // rack filter: "" all, "-" unsorted, or a group name
     // samples carried inside the file (id -> encoded audio file bytes, and their names); shared by every snapshot

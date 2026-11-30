@@ -9,6 +9,9 @@
 #if JUCE_ANDROID
 #include <juce_opengl/juce_opengl.h>
 #endif
+#if US_VIDEO
+#include <juce_video/juce_video.h>
+#endif
 #include "Doc.h"
 #include "Keys.h"
 #include "engine/Mp3.h"
@@ -244,6 +247,17 @@ private:
             g.setColour(ACCENT2); g.setFont(mono(FS * 0.82f)); g.drawText(r.a, 4, y, 150, 22, juce::Justification::centredLeft); g.setColour(DIM); g.setFont(font(FS * 0.9f)); g.drawText(r.b, 160, y, getWidth() - 164, 22, juce::Justification::centredLeft, true); y += 22; } } };
     juce::Viewport view; Inner inner;
 };
+
+#if US_VIDEO
+// --- a video to score to: its own window, following the song (play, stop, position); its sound muted by default -------
+class VideoWindow : public juce::DocumentWindow {
+public:
+    juce::VideoComponent vc{ false }; std::function<void()> onClose;
+    VideoWindow() : DocumentWindow("Video", juce::Colours::black, DocumentWindow::closeButton | DocumentWindow::minimiseButton) {
+        setUsingNativeTitleBar(true); setContentNonOwned(&vc, false); setResizable(true, true); vc.setAudioVolume(0.f); centreWithSize(640, 380); setVisible(true); }
+    void closeButtonPressed() override { if (onClose) onClose(); }
+};
+#endif
 
 // --- link mode: a see-through layer over the window while the top bar's Link button is on. A click picks the control
 // under it (knobs, faders, pans: anything with a link target) instead of moving it; the next controller knob moved is
@@ -633,6 +647,23 @@ private:
     Btn brandB{ {}, Btn::Tb }, playB{ {}, Btn::Big, "play" }, recB{ {}, Btn::Tb, "rec" }, metB{ {}, Btn::Tb, "metro" }, tapB{ "Tap" }, sigB{ "4/4" }, patMore{ u8("⋯"), Btn::Tb }, posB{ {}, Btn::Tb },
         undoB{ {}, Btn::Tb, "undo" }, redoB{ {}, Btn::Tb, "redo" }, midiB{ {}, Btn::Tb, "midi" }, linkB{ {}, Btn::Tb, "link" }, keysB{ {}, Btn::Tb, "keys" };
     LinkOverlay linkLayer; bool linkMode = false;
+#if US_VIDEO
+    std::unique_ptr<VideoWindow> videoWin; std::string videoLoaded;
+    void syncVideo() {   // follow the song: open the project's video, then keep it at the song position
+        if (doc.p.video.empty()) { if (videoWin) { videoWin.reset(); videoLoaded.clear(); } return; }
+        if (!videoWin && videoLoaded == "closed") return;   // the user closed it: stays closed until a video is chosen again
+        if (!videoWin || videoLoaded != doc.p.video) {
+            videoWin = std::make_unique<VideoWindow>(); videoWin->onClose = [this] { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<Main>(this)] { if (sp) { sp->videoWin.reset(); sp->videoLoaded = "closed"; } }); };
+            videoLoaded = doc.p.video; const auto r = videoWin->vc.load(juce::File(juce::String(doc.p.video)));
+            if (r.failed()) { message("Video", "Could not open the video: " + r.getErrorMessage()); doc.p.video.clear(); videoWin.reset(); videoLoaded.clear(); return; }
+            videoWin->setName("Video · " + juce::File(juce::String(doc.p.video)).getFileName());
+        }
+        auto& v = videoWin->vc; const double songSec = (engine.isPlaying() ? engine.positionTicks() : (doc.song ? doc.songStart * doc.p.bar() : 0)) * doc.p.secondsPerTick();
+        const double at = std::max(0.0, songSec - doc.p.videoOffset);
+        if (engine.isPlaying() && !engine.inCountIn()) { if (!v.isPlaying()) { v.setPlayPosition(at); v.play(); } else if (std::abs(v.getPlayPosition() - at) > 0.08) v.setPlayPosition(at); }
+        else { if (v.isPlaying()) v.stop(); if (std::abs(v.getPlayPosition() - at) > 0.04) v.setPlayPosition(at); }
+    }
+#endif
     Seg modeSeg{ { "PAT", "SONG" } }; Field bpm{ true, true }; Cap bpmL{ "BPM" }; juce::ComboBox patBox; Knob pitch{ "Pitch", -12, 12, 0, false, 0.01 };
 #if JUCE_ANDROID
     juce::OpenGLContext gl;
@@ -889,6 +920,16 @@ private:
         m.item(u8("Export MP3 · pattern ×4"), [this] { exportAudio(false, "mp3"); }, us::mp3Available());
         m.item(u8("Export FLAC · song"), [this] { exportAudio(true, "flac"); }, song); m.item(u8("Export Ogg Vorbis · song"), [this] { exportAudio(true, "ogg"); }, song);
         m.item(juce::String(u8("Export MIDI · ")) + (doc.song ? "song" : "pattern"), [this] { exportMidi(); }, true, false, "Ctrl+Shift+M"); m.item(u8("Import MIDI into channel…"), [this] { importMidiDialog(); });
+#if US_VIDEO
+        m.sep();
+        m.item(u8("Video for scoring…"), [this] { chooser = std::make_unique<juce::FileChooser>("A video to score to", juce::File::getSpecialLocation(juce::File::userMoviesDirectory), "*.mp4;*.mov;*.m4v;*.avi;*.wmv");
+            chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) { doc.p.video = fc.getResult().getFullPathName().toStdString(); videoLoaded = "-"; doc.commit(); toast("The video follows the song: play, stop and the play marker move it"); } }); });
+        if (!doc.p.video.empty()) {
+            m.item(u8("Video start offset…"), [this] { ask("The video starts at this song time (seconds)", juce::String(doc.p.videoOffset, 2), [this](juce::String v) { if (v.trim().isNotEmpty()) { doc.p.videoOffset = v.getDoubleValue(); doc.commit(); } }); });
+            m.item("Video sound on / off", [this] { if (videoWin) { static bool on = false; on = !on; videoWin->vc.setAudioVolume(on ? 1.f : 0.f); toast(on ? "Video sound on" : "Video sound off"); } });
+            m.item("Remove the video", [this] { doc.p.video.clear(); doc.commit(); });
+        }
+#endif
         m.sep(); m.item("Open the backups folder", [] { backupDir().revealToUser(); });
         m.item("Undo", [this] { doc.undo(); }, doc.canUndo(), false, "Ctrl+Z"); m.item("Redo", [this] { doc.redo(); }, doc.canRedo(), false, "Ctrl+Shift+Z");
         m.show(at(&brandB));
@@ -1100,6 +1141,9 @@ private:
     double lastAutosave = 0, lastBackup = 0, lastStats = 0; std::atomic<int> callbacks{ 0 }; std::atomic<double> worstMs{ 0 }, totalMs{ 0 }; std::atomic<float> maxPeak{ 0 }, lastLoad{ 0 };
     void timerCallback() override {
         engine.collectGarbage(); drainRecording(); pollPlugins();
+#if US_VIDEO
+        if (!doc.p.video.empty() || videoWin) syncVideo();
+#endif
 #if JUCE_ANDROID || JUCE_IOS
         if (++safeTick >= 15) { safeTick = 0; if (safeArea() != laidOut) resized(); }   // the notch and system bars moved without the window changing size (a rotation)
 #endif

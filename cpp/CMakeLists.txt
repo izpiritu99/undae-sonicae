@@ -68,6 +68,10 @@ target_compile_definitions(UndaeSonicae PRIVATE JUCE_APPLICATION_NAME_STRING="Un
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(UndaeSonicae PRIVATE JUCE_JACK=1 JUCE_ALSA=1)
 endif()
+if(WIN32 OR APPLE)   # video for scoring: JUCE's VideoComponent exists on Windows and macOS only
+  target_link_libraries(UndaeSonicae PRIVATE juce::juce_video)
+  target_compile_definitions(UndaeSonicae PRIVATE US_VIDEO=1)
+endif()
 
 # The plug-in host built on JUCE (src/pluginhost): Audio Units, VST3 and VST2. The macOS app ships it in
 # Contents/Helpers; elsewhere it is built for testing (UNDAE_PLUGIN_HOST=juce makes the app use it). No Dock icon on macOS.

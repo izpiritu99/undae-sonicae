@@ -131,6 +131,7 @@ Project parseProject(const juce::var& root) {
     songFromVar(pr, P.getProperty("song", juce::var()));
     if (auto* arr = P.getProperty("arrs", juce::var()).getArray()) for (auto& a : *arr) pr.arrs.push_back({ str(a, "id", newId()), str(a, "name", "Arrangement"), a.getProperty("song", juce::var()), a.getProperty("mixer", juce::var()) });
     pr.arrCur = str(P, "arrCur", ""); pr.arrMixer = flag(P, "arrMixer", false);
+    pr.video = str(P, "video", ""); pr.videoOffset = num(P, "videoOffset", 0);
     if (auto* arr = P.getProperty("links", juce::var()).getArray()) for (auto& l : *arr) pr.links.push_back({ str(l, "id", newId()), str(l, "target", ""), (int)num(l, "ch", 0), (int)num(l, "cc", 0) });
     if (auto* arr = P.getProperty("mods", juce::var()).getArray()) for (auto& m : *arr) {
         Modulator md; md.id = str(m, "id", newId()); md.name = str(m, "name", "LFO"); md.kind = str(m, "kind", "lfo"); md.shape = str(m, "shape", "sine"); md.sync = str(m, "sync", "1/4");
@@ -341,6 +342,7 @@ juce::var projectToVar(const Project& p) {
         if (!a.mixer.isVoid() && a.id != p.arrCur) v.getDynamicObject()->setProperty("mixer", a.mixer); arrs.add(v); }
     if (!p.arrs.empty()) { o->setProperty("arrs", arrs); o->setProperty("arrCur", S(p.arrCur)); }
     if (p.arrMixer) o->setProperty("arrMixer", true); else o->removeProperty("arrMixer");
+    if (!p.video.empty()) { o->setProperty("video", S(p.video)); o->setProperty("videoOffset", p.videoOffset); } else { o->removeProperty("video"); o->removeProperty("videoOffset"); }
     juce::Array<juce::var> links; for (auto& l : p.links) { juce::var v(new juce::DynamicObject()); auto* lo = v.getDynamicObject(); lo->setProperty("id", S(l.id)); lo->setProperty("target", S(l.target)); lo->setProperty("ch", l.ch); lo->setProperty("cc", l.cc); links.add(v); }
     o->setProperty("links", links);
     juce::Array<juce::var> mods; for (auto& m : p.mods) { juce::var v(new juce::DynamicObject()); auto* mo = v.getDynamicObject();
