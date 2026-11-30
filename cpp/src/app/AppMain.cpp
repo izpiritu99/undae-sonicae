@@ -124,6 +124,7 @@ public:
     void place(const std::string& v) {
         cur = v; for (int i = 0; i < tabs.size(); i++) tabs[i]->setOn(views()[(size_t)i].id == v);
         content.reset(); if (make) content = make(v); if (content) addAndMakeVisible(*content); resized();
+        if (content && style().motion && isShowing()) { content->setAlpha(0.f); juce::Desktop::getInstance().getAnimator().fadeIn(content.get(), 130); }   // a quick fade as the view changes
     }
     juce::Component* view() { return content.get(); }
     void showActiveTab() {   // a row wider than the deck: scroll the open view's tab into sight if it is out of it
@@ -403,6 +404,8 @@ public:
                 add("Show Backups in Finder", [] { backupDir().revealToUser(); });
             } else if (index == 1) {
                 add("Undo", [&d] { d.undo(); }, keyOf("undo"), d.canUndo()); add("Redo", [&d] { d.redo(); }, keyOf("redo"), d.canRedo());
+                p.addSeparator();
+                add("Automation Lane for Last Touched Control", act("autoLast"), keyOf("autoLast")); add(juce::String("Link Last Touched Control to MIDI") + dots, act("linkLast"), keyOf("linkLast"));
             } else if (index == 2) {
                 for (auto& v : views()) add(v.label, act(juce::String("v.") + v.id), keyOf(juce::String("v.") + v.id));
                 p.addSeparator();
@@ -527,6 +530,14 @@ public:
     void runAction(const juce::String& id) {
         if (id.startsWith("v.")) { gotoView(id.substring(2).toStdString(), {}); return; }
         if (id == "play") togglePlay(); else if (id == "pause") pauseToggle(); else if (id == "mode") setSong(!doc.song);
+        else if (id == "autoLast" || id == "linkLast") {   // the last knob or fader the user moved
+            const auto t = lastTouched(); auto tg = t.empty() ? std::optional<Doc::Target>() : doc.target(t);
+            if (!tg) { toast("Move a knob or fader first, then press this again"); return; }
+            if (id == "linkLast") { learning = t; toast(tg->label + u8(": move a knob or fader on your MIDI controller… (Esc cancels)")); return; }
+            if (!doc.lane(t)) { us::AutoLane l; l.id = us::newId(); l.target = t; l.pts.push_back({ 0, tg->get() }); doc.p.autos.push_back(l); doc.commit(); toast("Automation lane for " + tg->label); }
+            else toast(tg->label + " already has an automation lane");
+            gotoView("song", {});
+        }
         else if (id == "rec") recQuick(); else if (id == "metro") { engine.metronome = !engine.metronome.load(); metB.setOn(engine.metronome); }
         else if (id == "countIn") { const bool v = !props->getBoolValue("countIn", false); props->setValue("countIn", v); toast(v ? "Count-in on: one bar of clicks before recording" : "Count-in off"); }
         else if (id == "waitInput") { const bool v = !props->getBoolValue("waitInput", false); props->setValue("waitInput", v); toast(v ? "Recording waits for your first note" : "Recording starts when you press play"); }
@@ -563,6 +574,7 @@ public:
           if (getWidth() >= 960) g.drawText(u8("▾"), t.removeFromRight(18), juce::Justification::centred); }
         // position (.pos), master meter (.mmeter), load (.stats)
         { auto r = posB.getBounds().toFloat(); g.setColour(BG); g.fillRoundedRectangle(r, RAD() * 0.6f); g.setColour(LINE); g.drawRoundedRectangle(r.reduced(0.5f), RAD() * 0.6f, 1);
+          if (beatGlow > 0.02f) for (int i = 0; i < 3; i++) { g.setColour(ACCENT2.withAlpha(beatGlow * (0.55f - i * 0.16f))); g.drawRoundedRectangle(r.expanded(1.f + i * 2.f), RAD() * 0.6f + i * 2, 1.6f); }
           g.setColour(ACCENT2); g.setFont(mono(FS * 1.02f)); g.drawText(posText, r.withTrimmedBottom(r.getHeight() * 0.36f).toNearestInt(), juce::Justification::centredBottom);
           g.setColour(DIM); auto f = mono(FS * 0.58f, false); f.setExtraKerningFactor(0.12f); g.setFont(f); g.drawText(props->getValue("timeFmt", "bst") == "msc" ? "M:S:CS" : "B:S:T", r.withTrimmedTop(r.getHeight() * 0.62f).toNearestInt(), juce::Justification::centredTop); }
         if (meterR.getWidth() > 0) {
@@ -617,7 +629,7 @@ private:
     juce::OpenGLContext gl;
 #endif
     std::vector<juce::Rectangle<int>> grpR; juce::Rectangle<int> meterR, statsR, laidOut; int safeTick = 0; juce::Image logo; juce::String posText = "1:01:00"; bool narrow = false;
-    float mLv = 0, mHold = 0; Load load; std::deque<float> cpuHist; std::vector<double> taps; std::atomic<bool> midiAct{ false };
+    float mLv = 0, mHold = 0, beatGlow = 0; int lastBeat = -1; Load load; std::deque<float> cpuHist; std::vector<double> taps; std::atomic<bool> midiAct{ false };
 
     int logoW() const { if (!logo.isValid()) return 0; const float h = CTL() * (narrow ? 1.35f : 1.75f); return (int)(logo.getWidth() * h / logo.getHeight()); }
     void buildTopBar() {
@@ -1092,6 +1104,10 @@ private:
         bool statsNew = false; if (now - lastStats > 1) { statsNew = true; lastStats = now; load.update(); if (load.cpu >= 0) { cpuHist.push_back((float)load.cpu); if (cpuHist.size() > 60) cpuHist.pop_front(); } }
         if (pl && doc.song && !doc.p.autos.empty()) { for (auto& l : doc.p.autos) if (auto tg = doc.target(l.target)) setLinked(l.target, tg->get()); }
         if (posText != oPos) repaint(posB.getBounds());
+        // beat pulse: the position display glows on each beat while playing (brighter on the bar)
+        if (pl && style().motion && !engine.inCountIn()) { const int beat = (int)std::floor(t / doc.p.beat() + 1e-6); if (beat != lastBeat) { lastBeat = beat; beatGlow = std::fmod(t, (double)doc.p.bar()) < doc.p.beat() ? 1.f : 0.55f; } }
+        else lastBeat = -1;
+        if (beatGlow > 0.02f) { beatGlow *= 0.8f; repaint(posB.getBounds().expanded(8)); } else if (beatGlow > 0) { beatGlow = 0; repaint(posB.getBounds().expanded(8)); }
         if ((mLv != oLv || mHold != oHold) && meterR.getWidth() > 0) repaint(meterR.expanded(2, 6));
         if (statsNew && statsR.getWidth() > 0) repaint(statsR);
     }

@@ -231,7 +231,7 @@ private:
             tog(s->muteB, b.mute, [](us::Bus& x) -> bool& { return x.mute; }); tog(s->soloB, b.solo, [](us::Bus& x) -> bool& { return x.solo; }); tog(s->invB, b.inv, [](us::Bus& x) -> bool& { return x.inv; }); tog(s->monoB, b.mono, [](us::Bus& x) -> bool& { return x.mono; });
             s->soloB.setVisible(b.kind == "insert");
             s->fader.setValue(b.vol, juce::dontSendNotification); s->fader.getProperties().set("link", juce::String("bus:" + id + ":vol"));
-            s->fader.onValueChange = [this, id, s] { if (auto* x = doc.bus(id)) { x->vol = s->fader.getValue(); doc.live(); doc.autoWrite("bus:" + id + ":vol", x->vol); s->repaint(); } };
+            s->fader.onValueChange = [this, id, s] { lastTouched() = "bus:" + id + ":vol"; if (auto* x = doc.bus(id)) { x->vol = s->fader.getValue(); doc.live(); doc.autoWrite("bus:" + id + ":vol", x->vol); s->repaint(); } };
             s->fader.onDragEnd = [this] { doc.commit(); };
             if (!s->master) {
                 for (auto* c : std::initializer_list<juce::Component*>{ &s->inB, &s->armB, &s->monB, &s->toM, &s->addSend }) s->addAndMakeVisible(c);
@@ -290,8 +290,24 @@ private:
             auto* b = o->doc.bus(o->cur); if (!b) return;
             for (auto* p : parts) if (auto* k = dynamic_cast<Knob*>(p)) { const int s = p->getProperties()["slot"]; if (s < (int)b->fx.size()) k->set(b->fx[(size_t)s].num(p->getProperties()["k"].toString().toRawUTF8(), k->get())); }
         }
+        // a newly added effect's card lights up briefly, so the eye finds where it landed
+        std::string seenBus; std::set<std::string> seenIds; std::map<size_t, double> flashes;
+        void noteFresh(const us::Bus& b) {
+            const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+            if (seenBus == b.id && style().motion) for (size_t i = 0; i < b.fx.size(); i++) if (!seenIds.count(b.fx[i].id)) flashes[i] = now;
+            if (seenBus != b.id) flashes.clear();
+            seenBus = b.id; seenIds.clear(); for (auto& f : b.fx) seenIds.insert(f.id);
+        }
+        bool flashing() const { return !flashes.empty(); }
         void paintOverChildren(juce::Graphics& g) override {   // the slot LEDs (.led)
             for (auto* p : parts) if (p->getProperties()["role"] == "led") { auto* b = static_cast<Btn*>(p); auto l = b->getBounds().toFloat(); g.setColour(b->on() ? ACCENT : BG); g.fillEllipse(l); g.setColour(b->on() ? ACCENT.darker(0.4f) : LINE); g.drawEllipse(l.reduced(1), 2); }
+            const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+            for (auto it = flashes.begin(); it != flashes.end();) {
+                const float a = 1.f - (float)((now - it->second) / 0.9); if (a <= 0 || it->first >= cards.size()) { it = flashes.erase(it); continue; }
+                const auto r = cards[it->first].toFloat(); g.setColour(ACCENT.withAlpha(0.18f * a)); g.fillRoundedRectangle(r, RAD());
+                for (int i = 0; i < 3; i++) { g.setColour(ACCENT.withAlpha(a * (0.7f - i * 0.2f))); g.drawRoundedRectangle(r.expanded((float)i * 2), RAD() + i * 2, 1.5f); }
+                ++it;
+            }
         }
         void paint(juce::Graphics& g) override {
             fillPanel(g); g.setColour(TEXT); g.setFont(fontB(FS)); g.drawText(headText, 8, 8, getWidth() - addFx.getWidth() - 24, CTL() - 4, juce::Justification::centredLeft, true);
@@ -319,6 +335,7 @@ private:
             if (scrolling || s->lv != oLv || s->hold != oHold) s->repaint();
         }
         if (style().motion && doc.eng.isPlaying() && hasSends() && doc.pb("mixCables", true)) strips.repaint();   // light running along the cables
+        if (fx.flashing()) fx.repaint();
     }
 public:
     struct FxRackPublic;
@@ -327,6 +344,7 @@ public:
 // the effect panel: a card per slot (LED, name, move up / down, remove) with a knob or a list per parameter
 inline void MixerView::FxRack::build() {
     parts.clear(); cards.clear(); auto* b = o->doc.bus(o->cur); if (!b) return;
+    noteFresh(*b);
     headText = u8("FX slots · ") + juce::String(b->name);
     const std::string bid = b->id;
     for (size_t i = 0; i < b->fx.size(); i++) {

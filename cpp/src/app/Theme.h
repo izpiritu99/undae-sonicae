@@ -467,6 +467,8 @@ struct Menu {
 inline std::function<void(Menu&, const std::string& link, double v, std::function<void(double)> set)>& knobHooks() { static std::function<void(Menu&, const std::string&, double, std::function<void(double)>)> f; return f; }
 inline std::map<std::string, std::vector<juce::Component::SafePointer<juce::Component>>>& linkedKnobs() { static std::map<std::string, std::vector<juce::Component::SafePointer<juce::Component>>> m; return m; }
 inline double& knobClip() { static double v = std::numeric_limits<double>::quiet_NaN(); return v; }
+// the link target of the last control the user moved (Alt+A: an automation lane for it; Alt+L: link it to a MIDI knob)
+inline std::string& lastTouched() { static std::string s; return s; }
 
 class Knob : public juce::Component, public LongPressTarget, private juce::Timer {
 public:
@@ -483,7 +485,7 @@ public:
         s.setMouseDragSensitivity(170); s.setVelocityModeParameters(1.0, 1, 0.0, false, juce::ModifierKeys::shiftModifier);
         s.setScrollWheelEnabled(true); s.setPopupMenuEnabled(false);
         fmt = [step](double v) { return step >= 1 ? juce::String((int)std::round(v)) : std::abs(v) >= 100 ? juce::String(v, 0) : std::abs(v) >= 10 ? juce::String(v, 1) : juce::String(v, 2); };
-        s.onValueChange = [this] { showVal(); if (onChange) onChange(s.getValue()); };
+        s.onValueChange = [this] { showVal(); if (!link.empty()) lastTouched() = link; if (onChange) onChange(s.getValue()); };
         s.onDragEnd = [this] { if (onDone) onDone(); };
         s.addMouseListener(this, false); s.setTooltip(label);
         addAndMakeVisible(s);

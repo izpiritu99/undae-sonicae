@@ -22,7 +22,8 @@ inline const std::vector<Action>& actions() {
         { "save", "Save project file", "Ctrl+S", "global" }, { "saveAs", "Save as...", "Ctrl+Shift+S", "global" }, { "saveNew", "Save a new version", "Ctrl+N", "global" }, { "open", "Open project file", "Ctrl+O", "global" },
         { "exportWav", "Export WAV", "Ctrl+R", "global" }, { "exportComp", "Export MP3", "Ctrl+Shift+R", "global" }, { "exportMidi", "Export MIDI", "Ctrl+Shift+M", "global" },
         { "undo", "Undo (press again to redo)", "Ctrl+Z", "global" }, { "undoStep", "Undo step by step", "Ctrl+Alt+Z", "global" }, { "redo", "Redo", "Ctrl+Shift+Z", "global" }, { "redo2", "Redo (second key)", "Ctrl+Y", "global" },
-        { "time", "Switch time display (bars / minutes)", "Ctrl+Alt+T", "global" }, { "keys", "On-screen keyboard", "Alt+K", "global" }, { "prevPat", "Previous pattern", "Alt+ArrowUp", "global" }, { "nextPat", "Next pattern", "Alt+ArrowDown", "global" },
+        { "time", "Switch time display (bars / minutes)", "Ctrl+Alt+T", "global" }, { "keys", "On-screen keyboard", "Alt+K", "global" },
+        { "autoLast", "Automation lane for the last touched control", "Alt+A", "global" }, { "linkLast", "Link the last touched control to a MIDI controller", "Alt+L", "global" }, { "prevPat", "Previous pattern", "Alt+ArrowUp", "global" }, { "nextPat", "Next pattern", "Alt+ArrowDown", "global" },
         // Song and Piano Roll tools
         { "song.t.draw", "Tool: draw", "P", "song" }, { "song.t.paint", "Tool: paint", "B", "song" }, { "song.t.erase", "Tool: delete", "D", "song" }, { "song.t.mute", "Tool: mute", "T", "song" },
         { "song.t.slice", "Tool: slice", "C", "song" }, { "song.t.select", "Tool: select", "E", "song" }, { "song.t.zoom", "Tool: zoom", "Z", "song" }, { "song.t.play", "Tool: play from where you click", "Y", "song" }, { "song.t.slip", "Tool: slip (move the content inside a clip)", "S", "song" },
