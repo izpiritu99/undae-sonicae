@@ -1,6 +1,22 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
+## Since 0.4.0 (for the next release)
+
+- **Back panel**: Mixer › Back turns the strips round; drag cables from OUT to IN for sends, to SIDE for side-chain keys.
+- **More modulation**: MIDI controllers, note velocity and a 16-step sequencer as sources; plug-in parameters as
+  targets; a ring shows which knobs a modulator moves.
+- **Mastering page**: put songs in order, one mastering chain for all, match loudness (LUFS), set a ceiling, export the
+  album as WAV or FLAC with titles.
+- **Arrangements as scenes**: each arrangement can keep its own mixer, and switch while playing (Alt+PageUp / PageDown).
+- **Video for scoring** (Windows, macOS): Project › Video opens a window that follows the song.
+- **Your actions and scripts** (Ctrl+Shift+A): chain commands into one, or write a short JavaScript, and give it a key.
+- **Source / destination editing** (Song › Edit): place part of a take at the play marker, or fit it into a time
+  selection.
+- **MIDI transformer** on every instrument: split a keyboard by key range, transpose, reshape velocity.
+- **Cross-fader**: put buses on side A or B (right-click a bus) and fade between them; it can be automated, modulated or
+  linked to a controller.
+
 ## What's new in 0.4.0
 
 - **Universal modulation**: LFOs (sine, triangle, saw, square, random; free or synced to the song) and envelope

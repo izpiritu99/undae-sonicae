@@ -54,12 +54,19 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   lengths in beats, row views (steps, notes, waveform).
 - **Piano Roll**: draw, select, slice, erase and more; velocity lane; snap with triplets; scale highlight and lock;
   ghost notes; quantise, legato, chop, arpeggiate, strum, humanise; slides; loops.
-- **Song**: pattern and audio clips on tracks, automation lanes (draw them or record fader moves).
-- **Mixer**: master, insert and send buses with free routing (drawn as patch cables), side chains and the peak controller (ducking);
+- **Song**: pattern and audio clips on the same tracks, automation lanes (draw them or record fader moves),
+  arrangements (chunks) that can each keep their own mixer and switch while playing, three- and four-point source /
+  destination editing of takes, and a video window for scoring (Windows, macOS).
+- **Mixer**: master, insert and send buses with free routing (drawn as patch cables), a back panel for patching sends
+  and side-chain keys with cables, a cross-fader (buses on side A or B), side chains and the peak controller (ducking);
   per-bus effect chains with bypass and reordering, effect categories and ready-made chains (vocal strip, drum bus,
   mastering and more).
-- **Universal modulation**: LFOs (free or synced) and envelope followers that move any knob or fader (levels, pans,
-  effect parameters), each target with its own depth; right-click a control › Modulate with…, and the Modulation view.
+- **Universal modulation**: LFOs (free or synced), envelope followers, MIDI controllers, velocity and step sequences
+  that move any knob or fader (levels, pans, effect and plug-in parameters), each target with its own depth;
+  right-click a control › Modulate with…, and the Modulation view.
+- **Mastering page**: an album of songs in order, one mastering chain, loudness matching (LUFS) and a ceiling, exported
+  as WAV or FLAC with tags.
+- **Your actions and scripts**: named sequences of commands, or JavaScript over the project, each on its own key.
 - **Analog emulations**: tape machine, opto / bus (VCA) / FET compressors, spring and plate reverbs, passive EQ.
 - **Built-in effects**: EQ, parametric and dynamic EQ, filter, auto-filter, compressor, multiband, limiter, gate,
   transient shaper, de-esser, saturator, distortion, amp, lo-fi, bitcrush, reverb, Vault (FDN) reverb, IR reverb,
@@ -68,7 +75,8 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   stereo width, utility, test tone, and meters (spectrum, scope, tuner, LUFS, true peak).
 - **Instruments**: a synth with three oscillators, wavetables, physical models (plucked string, struck bar / glass /
   bell), filters, envelopes, LFOs and a mod matrix, and 40+ original presets; a sampler with granular mode, multi-sample
-  zones (round robin), a beat slicer and choke groups; an arpeggiator / step sequencer on any instrument.
+  zones (round robin), a beat slicer and choke groups; an arpeggiator / step sequencer and a MIDI transformer (key
+  range for splits, transpose, velocity curve) on any instrument.
 - **Plug-ins**: VST2 and VST3 on Windows and Linux, Audio Units, VST3 and VST2 on macOS (see Known limits). Each runs
   in a separate host process, so a crashing plug-in cannot take a song down. On Android, Settings › Plug-in server
   uses a computer's plug-ins over Wi-Fi.

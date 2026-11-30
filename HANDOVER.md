@@ -1287,27 +1287,35 @@ Built and tested on Windows (self-test passes; each item committed on `windows`)
   plug-in parameters and synth parameters as targets (they need target ids), a modulation ring on modulated knobs.
   The Electron edition ignores "mods" (and may drop them when it saves).
 
-### Plan for the larger ideas on the list (not built yet)
+### The larger ideas, built (2026-11-30)
 
-In rough order of value for effort; each is a project of its own:
-1. **More modulation targets and sources**: synth / sampler parameters and plug-in parameters as target ids; MIDI
-   (velocity, aftertouch, a CC) and a step sequencer as sources; a ring on modulated knobs. Builds on `applyMods`.
-2. **Back-panel patching (CV-style)**: a "flip" of the Mixer showing each strip's inputs / outputs / side-chain and
-   modulation jacks, using the cable drawing already in `MixerView::paintCables`; dragging a cable creates a send, a
-   side-chain key or a modulation target. Mostly UI over routing and modulation that already exist.
-3. **Mastering page**: a view listing the song's export versions (or several projects) in order, each with its own
-   mastering chain, gaps / crossfades, metadata (title, artist, ISRC) and artwork, re-rendering when a song changes,
-   exporting an album (WAV / FLAC / MP3 with tags). Uses the offline renderer.
-4. **Chunks / scenes**: several independent arrangements in one project (the arrangement switcher `arrs` is a start),
-   each with its own mixer state snapshot, switchable live.
-5. **Mixed-media tracks**: let a song track hold pattern clips and audio clips together (today: pattern clips on tracks,
-   audio clips on their own) and, later, video (JUCE's video module) for scoring.
-6. **Actions and scripting**: user-defined actions (sequences of existing `runAction` ids with arguments) bound to
-   keys; later a script engine (JUCE's JavaScript engine, `juce_javascript`) with an API over the document.
-7. **Multi-point (source / destination) editing**: three- and four-point editing of audio clips against a source
-   take, for comping.
-8. **Node-based environment** (custom MIDI / mixer routing with transformers, cross-faders, mute groups): a large
-   editor; parts of it (MIDI transformers, cross-fader) can come first as Rack / Mixer features.
-9. **Network sync / distributed processing**: Ableton Link (open source, GPL-2 or proprietary licence) for tempo sync
-   across apps and machines is the practical first step; distributing DSP across computers builds on the plug-in
-   server's WebSocket protocol but needs latency compensation first.
+The owner asked for the plan's items except network sync (on hold). Built and tested on Windows, one commit each on
+`windows` (self-test passes):
+1. **More modulation targets and sources**: plug-in parameters (`plug:<ch>:v<id>`) as targets; MIDI controller
+   (`setController`), last-note velocity and a 16-step sequencer as sources; a ring on knobs that a modulator moves
+   (`modulatedTargets()`).
+2. **Back panel** (Mixer › Back): IN / SIDE / OUT jacks per bus; drag OUT → IN for a send (or the master link), OUT →
+   SIDE for a side-chain key; right-click a jack to remove. Snapshot: `--mixer-back`.
+3. **Mastering page** (11th view, `MasterView.h`, engine `Album.h`): songs in order (project files, rendered afresh),
+   gain and gap each, one chain for all, LUFS target (BS.1770) per song or for the album, a look-ahead ceiling,
+   WAV / FLAC with title / artist tags. Exports on a background thread.
+4. **Chunks**: Song › Arrangement: "Each arrangement keeps its own mixer" (`arrMixer`, `Arr.mixer`) and "Switch while
+   playing (live)"; Alt+PageUp / PageDown and Ctrl+Alt+1-6 switch.
+5. **Mixed-media tracks / video**: audio and pattern clips share tracks; Project › Video (Windows, macOS: JUCE's
+   `VideoComponent`) opens a window that follows the song, with a start offset (saved as `video`, `videoOffset`).
+6. **Your actions and scripts** (`Actions.h`, Ctrl+Shift+A): named step sequences of action ids, or JavaScript
+   (`juce_javascript`) with a `us` object (get / set any target, channels, buses, addNote, bpm, toast, log); one undo
+   step, a 5 s limit, each with its own key.
+7. **Source / destination editing** (`SourceEdit.h`; Song › Edit › Source / destination edit): a clip as the source
+   with in / out, a destination track, then Place (3-point) or Fit into the time selection (4-point, up to 4x
+   stretch); audio on the destination track is trimmed or split around it.
+8. **Routing environment**, the practical parts: a **MIDI transformer** per channel (Instrument view: key range,
+   transpose, velocity scale / curve / fixed; applied in the engine to live notes before they sound or are recorded,
+   so a keyboard splits across channels) and a **cross-fader** (bus right-click › Cross-fader › Side A / B; an X-FADE
+   bar appears under the Mixer; equal-power, both sides full in the middle; target `mix:xfade:pos` for automation,
+   links and modulators). Not built: a free node editor and mute groups.
+9. **Network sync** (Ableton Link first): on hold at the owner's request. Link is GPL-2 or a proprietary licence; the
+   app would need its audio clock fed to `ableton::Link::captureAudioSessionState` in the engine callback.
+
+Checked by snapshots (`--views mod,master`, `--views mixer,inst`, `--mixer-back`), not yet by a person: a real video
+file, Link mode with a hardware controller, the analog effects by ear, the cross-fader with a controller.
