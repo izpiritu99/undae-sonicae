@@ -181,7 +181,39 @@ private:
             else if (dbR.contains(e.getPosition()) && e.y > dbR.getY() + 12) { hold = 0; repaint(); }
         }
     };
-    struct Strips : juce::Component { MixerView* o = nullptr; };
+    struct Strips : juce::Component { MixerView* o = nullptr; void paintOverChildren(juce::Graphics& g) override { o->paintCables(g); } };
+    bool hasSends() const { for (auto* s : list) if (!s->sendTo.empty()) return true; return false; }
+    // Send cables: a patch lead from each send knob, sagging under the strips, into a jack at the bottom of the bus it feeds,
+    // with 3.5 mm plugs at both ends; thickness follows the send level, and while the source bus plays, light runs along it.
+    void paintCables(juce::Graphics& g) {
+        if (!doc.pb("mixCables", true)) return;
+        const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+        for (int si = 0; si < list.size(); si++) {
+            auto* s = list[si]; const auto* sb = doc.bus(s->id); if (!sb) continue;
+            for (int i = 0; i < s->sends.size() && i < (int)s->sendTo.size(); i++) {
+                Strip* d = nullptr; for (auto* x : list) if (x->id == s->sendTo[(size_t)i]) d = x; if (!d) continue;
+                double amt = 0.5; for (auto& q : sb->sends) if (q.to == s->sendTo[(size_t)i]) amt = q.amt;
+                const auto kb = s->sends[i]->getBounds() + s->getPosition();
+                const juce::Point<float> a((float)kb.getRight() - 2, (float)kb.getY() + s->sends[i]->dial() * 0.5f), b((float)d->getX() + d->getWidth() * 0.5f, (float)d->getBottom() + 3);
+                const float low = std::max(a.y, b.y) + 22 + std::min(26.f, std::abs(b.x - a.x) * 0.05f);
+                juce::Path p; p.startNewSubPath(a); p.cubicTo(a.x + 34, a.y + 6, a.x + 40, low, (a.x + b.x) * 0.5f, low); p.cubicTo(b.x - (b.x > a.x ? 40.f : -40.f), low, b.x, b.y + 30, b.x, b.y + 12);
+                const juce::Colour col = juce::Colour::fromHSV((float)std::fmod(0.58 + si * 0.137, 1.0), 0.62f, 0.95f, 1.f); const float th = 2.f + (float)amt * 1.6f;
+                g.setColour(juce::Colours::black.withAlpha(0.35f)); g.strokePath(p, juce::PathStrokeType(th + 2, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), juce::AffineTransform::translation(0, 2));
+                g.setColour(col); g.strokePath(p, juce::PathStrokeType(th, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour(col.brighter(0.5f).withAlpha(0.45f)); g.strokePath(p, juce::PathStrokeType(1.f), juce::AffineTransform::translation(-0.6f, -0.8f));   // sheen
+                const float lv = doc.eng.busPeak((size_t)si);
+                if (style().motion && doc.eng.isPlaying() && lv > 0.003f) { const float len = p.getLength();
+                    for (int j = 0; j < 4; j++) { const auto pt = p.getPointAlongPath(len * (float)std::fmod(now * 0.55 + j / 4.0, 1.0));
+                        g.setColour(juce::Colours::white.withAlpha(0.35f + 0.5f * std::min(1.f, lv * 2))); g.fillEllipse(pt.x - 2.2f, pt.y - 2.2f, 4.4f, 4.4f); } }
+                // the plug at the send: barrel, two rings, tip (pointing right, into the cable)
+                { juce::Rectangle<float> r(a.x - 2, a.y - 3, 11, 6); g.setColour(col.darker(0.5f)); g.fillRoundedRectangle(r, 2); g.setColour(juce::Colours::silver); g.fillRect(r.getX() - 4, a.y - 1.5f, 4.f, 3.f); g.setColour(BG); g.fillRect(r.getX() - 2.5f, a.y - 1.5f, 0.8f, 3.f); }
+                // the jack at the receiving bus: socket ring, and the plug's sleeve rising into it
+                { g.setColour(BG); g.fillEllipse(b.x - 6, b.y - 6, 12, 12); g.setColour(LINE.brighter(0.3f)); g.drawEllipse(b.x - 6, b.y - 6, 12, 12, 1.5f);
+                  juce::Rectangle<float> sl(b.x - 3.5f, b.y + 1, 7, 12); g.setColour(col.darker(0.5f)); g.fillRoundedRectangle(sl, 2); g.setColour(juce::Colours::silver); g.fillRect(b.x - 1.5f, b.y - 3, 3.f, 4.f);
+                  g.setColour(BG); g.fillRect(b.x - 1.5f, b.y - 1.5f, 3.f, 0.8f); }
+            }
+        }
+    }
     Strips strips; juce::OwnedArray<Strip> list;
 
     void selectionChanged() { for (auto* s : list) { s->sel = s->id == cur; s->repaint(); } fx.build(); }
@@ -209,6 +241,7 @@ private:
                 s->toM.setOn(b.toMaster); s->toM.onClick = [this, id] { if (auto* x = doc.bus(id)) { x->toMaster = !x->toMaster; doc.commit(); } };
                 s->addSend.onClick = [this, id, s] { sendMenu(id, &s->addSend); };
                 for (auto& sd : b.sends) {
+                    s->sendTo.push_back(sd.to);   // for the cable drawn to that bus
                     auto* k = s->sends.add(new Knob(u8("→ ") + doc.busLabel(sd.to), 0, 1.25, 0.5)); k->sized(Knob::Xs); k->fmt = [](double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; }; k->set(sd.amt);
                     const auto to = sd.to; juce::String tn; if (auto* t = doc.bus(to)) tn = juce::String(t->name);
                     k->s.setTooltip("Send to " + tn + " - right-click to remove");
@@ -226,10 +259,11 @@ private:
         void mouseDown(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) return; juce::MessageManager::callAsync([o = o, id = id, to = to] { if (auto* x = o->doc.bus(id)) { x->sends.erase(std::remove_if(x->sends.begin(), x->sends.end(), [&](auto& s) { return s.to == to; }), x->sends.end()); o->doc.commit(); } }); } };
     static std::string fxName(const std::string& type, const us::FxSlot& f) { if (type == "plugin") return f.str("name", "Plug-in"); if (auto* s = fxSpec(type)) return s->name; return type; }
     void layoutStrips() {
-        const int H = std::max(200, stripsView.getHeight() - (stripsView.isHorizontalScrollBarShown() ? 10 : 0) - 16); const int sw = juce::roundToInt(96 * style().scale); int x = 8, maxH = H;
+        const int gutter = hasSends() && doc.pb("mixCables", true) ? 56 : 0;   // room under the strips for the send cables to sag into
+        const int H = std::max(200, stripsView.getHeight() - (stripsView.isHorizontalScrollBarShown() ? 10 : 0) - 16 - gutter); const int sw = juce::roundToInt(96 * style().scale); int x = 8, maxH = H;
         for (auto* s : list) { s->setSize(sw, H); const int need = s->layoutH(H); if (need > H) { s->setSize(sw, need); s->layoutH(need); maxH = std::max(maxH, need); } s->setTopLeftPosition(x, 8); x += sw + 6; }
         addBusB.setBounds(x, 8, 38, std::min(H, 220)); x += 46;
-        strips.setSize(std::max(x, stripsView.getWidth()), maxH + 16);
+        strips.setSize(std::max(x, stripsView.getWidth()), maxH + 16 + gutter);
     }
 
     // --- the effect slots of the selected bus ---
@@ -284,6 +318,7 @@ private:
             if (doc.eng.isPlaying() && doc.song) if (auto* b = doc.bus(s->id)) { if (!s->fader.isMouseButtonDown()) s->fader.setValue(b->vol, juce::dontSendNotification); s->pan.set(b->pan); }
             if (scrolling || s->lv != oLv || s->hold != oHold) s->repaint();
         }
+        if (style().motion && doc.eng.isPlaying() && hasSends() && doc.pb("mixCables", true)) strips.repaint();   // light running along the cables
     }
 public:
     struct FxRackPublic;

@@ -162,6 +162,7 @@ private:
         row("Step buttons", sel({ { "lozenge", "Lozenge" }, { "square", "Square" }, { "dot", "Dot" } }, P().getValue("stepShape", "lozenge"), [this](auto v) { up("stepShape", v); }));
         row("Note colours", sel({ { "channel", "Channel colour" }, { "accent", "Accent" }, { "velocity", "Velocity heat" }, { "pitch", "Pitch class" } }, P().getValue("noteColor", "channel"), [this](auto v) { up("noteColor", v); }));
         row("Grid contrast", range("gridContrast", 0.3, 2, 0.1, 1)); row("Glow & gradients", check("glow", true), {}, 30); row("Animations", check("motion", true), {}, 30);
+        row("Send cables in the Mixer", check("mixCables", true), "Patch leads from each send to the bus it feeds", 30);
     }
     struct AccentPick : juce::ColourSelector { std::function<void(juce::Colour)> fn; AccentPick() : juce::ColourSelector(showColourspace | showSliders) { setSize(300, 280); } ~AccentPick() override { if (fn) fn(getCurrentColour()); } };
     void pickAccent() { auto cs = std::make_unique<AccentPick>(); cs->setCurrentColour(ACCENT); cs->fn = [this, sp = juce::Component::SafePointer<SettingsView>(this)](juce::Colour c) { juce::MessageManager::callAsync([sp, c] { if (sp) { sp->up("accent", juce::String(toHex(c))); sp->build(); } }); };
