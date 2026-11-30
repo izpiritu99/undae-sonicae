@@ -36,6 +36,7 @@ public:
         xfS.onDragEnd = [this] { doc.commit(); };
         rebuild(); startTimerHz(30);
     }
+    static bool& startBack() { static bool b = false; return b; }
     void mouseDown(const juce::MouseEvent& e) override {
         if (e.eventComponent != &xfS || !e.mods.isPopupMenu()) return;
         auto setV = [this](double v) { doc.p.xfader = juce::jlimit(0.0, 1.0, v); doc.commit(); };
@@ -49,7 +50,7 @@ public:
         auto r = getLocalBounds(); const int fw = juce::jlimit(250, 480, getWidth() * 2 / 5);
         if (isTouch() && getWidth() < 760) { fxView.setBounds(r.removeFromBottom(getHeight() * 45 / 100)); } else fxView.setBounds(r.removeFromRight(fw));
         xfRow = showXf ? r.removeFromBottom(34) : juce::Rectangle<int>(); xfS.setVisible(showXf);
-        if (showXf) xfS.setBounds(xfRow.reduced(0, 6).withSizeKeepingCentre(std::min(420, xfRow.getWidth() - 140), 22));
+        if (showXf) { auto a = xfRow.reduced(0, 6).withTrimmedLeft(100).withTrimmedRight(40); xfS.setBounds(a.withSizeKeepingCentre(std::min(420, a.getWidth()), 22)); }   // room for X-FADE and A on the left, B on the right
         stripsView.setBounds(r); layoutStrips(); fx.layout();
     }
     void paint(juce::Graphics& g) override { fillPanel(g);
@@ -444,6 +445,7 @@ private:
     }
     void timerCallback() override {
         if (!isShowing()) return;
+        if (startBack()) { startBack() = false; if (!back) backB.onClick(); }
         for (int i = 0; i < list.size() && i < (int)doc.p.buses.size(); i++) {
             auto* s = list[i]; const float oLv = s->lv, oHold = s->hold, lv = doc.eng.busPeak((size_t)i); s->lv = std::max(lv, s->lv * 0.82f); s->hold = std::max(lv, s->hold * 0.992f); if (s->lv < 1e-4f) s->lv = 0; if (s->hold < 1e-4f) s->hold = 0;
             auto [lo, hi] = doc.eng.busWave((size_t)i); s->quiet = std::abs(lo) < 1e-5f && std::abs(hi) < 1e-5f ? s->quiet + 1 : 0;

@@ -485,7 +485,7 @@ public:
             std::cout << "whole repaint " << img.getWidth() << "x" << img.getHeight() << (glow ? " with glow: " : " without glow: ") << total / 10 << " ms" << std::endl; }
         style().glow = was;
     }
-    void showViews(int a, int b) { if (a >= 0 && a < 9) show(*decks[0], views()[(size_t)a].id); if (b >= 0 && b < 9) show(*decks[1], views()[(size_t)b].id); }
+    void showViews(int a, int b) { const int nv = (int)views().size(); if (a >= 0 && a < nv) show(*decks[0], views()[(size_t)a].id); if (b >= 0 && b < nv) show(*decks[1], views()[(size_t)b].id); }
     void report() {
         auto* d = devices.getCurrentAudioDevice();
         std::cout << "device: " << (d ? (d->getTypeName() + " / " + d->getName() + " @ " + juce::String(d->getCurrentSampleRate()) + " Hz, buffer " + juce::String(d->getCurrentBufferSizeSamples())).toStdString() : std::string("none"))
@@ -1235,7 +1235,11 @@ public:
             else if (a == "--size" && i + 1 < args.size()) { auto s = args[++i]; win->setSize(s.upToFirstOccurrenceOf("x", false, false).getIntValue(), s.fromFirstOccurrenceOf("x", false, false).getIntValue()); }
             else if (a == "--channel" && i + 1 < args.size()) { const auto nm = args[++i].unquoted().toStdString(); for (auto& c : m->document().p.channels) if (c.name == nm) m->document().selectChannel(c.id); }
             else if (a == "--export" && i + 1 < args.size()) { auto f = juce::File::getCurrentWorkingDirectory().getChildFile(args[++i].unquoted()); try { m->exportTo(f, true, f.getFileExtension().substring(1).toLowerCase().toStdString()); std::cout << "exported " << f.getFullPathName() << " (" << f.getSize() / 1024 << " KB)\n"; } catch (const std::exception& e) { std::cout << "export failed: " << e.what() << "\n"; } }
-            else if (a == "--views" && i + 1 < args.size()) { auto v = args[++i]; va = v.substring(0, 1).getIntValue(); vb = v.substring(1, 2).getIntValue(); }   // e.g. 23: Song over Mixer (rack, roll, song, mixer, inst, design, lab, lib, set)
+            else if (a == "--views" && i + 1 < args.size()) { auto v = args[++i];   // e.g. 23: Song over Mixer (rack, roll, song, mixer, inst, design, lab, lib, set), or names: mod,master
+                if (v.containsChar(',')) { auto idx = [](const juce::String& s) { for (size_t k = 0; k < ui::views().size(); k++) if (s == juce::String(ui::views()[k].id)) return (int)k; return -1; };
+                    va = idx(v.upToFirstOccurrenceOf(",", false, false)); vb = idx(v.fromFirstOccurrenceOf(",", false, false)); }
+                else { va = v.substring(0, 1).getIntValue(); vb = v.substring(1, 2).getIntValue(); } }
+            else if (a == "--mixer-back") ui::MixerView::startBack() = true;   // snapshots of the back panel
             else { auto f = juce::File::getCurrentWorkingDirectory().getChildFile(a); if (f.existsAsFile()) m->open(f); }
         }
         if (va >= 0) m->showViews(va, vb);
