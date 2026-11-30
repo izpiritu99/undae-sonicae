@@ -1260,3 +1260,54 @@ unchanged (the Intel runner's Surge XT test still passes).
    signature (Apple Developer Program, yearly fee) and notarisation (`xcrun notarytool submit … --wait`, then
    `xcrun stapler staple`). Ship LAME as `Contents/Frameworks/libmp3lame.0.dylib` (LGPL, dynamically loaded, as on
    Windows).
+
+## Round of 2026-11-29: the owner's list (recording, linking, cables, analog, modulation)
+
+Built and tested on Windows (self-test passes; each item committed on `windows`):
+- **Metronome in recordings**: takes only ever hold the device input; the click got in through the microphone from the
+  speakers. Settings › Audio › Metronome: click volume, what it does while an audio take runs (default: count-in only,
+  then silent), and an optional click output on outputs 3-4 (headphones / cue; the device opens up to 4 outputs now).
+  Engine: `clickGain`, `clickWhenRec`, `recordingAudio`, `clickOut`, `setCueOut`. Self-test checks all three behaviours.
+- **Hearing the input**: already there (Mixer › IN, then Mon on the bus); Settings › Audio now says so.
+- **Wheel-click drag** (with or without Shift) moves around the Song view, as the Piano Roll already did.
+- **Blend recorded notes** (Record dialog, on by default): off, a take's first note on a channel clears its old notes.
+- **Link mode** (top bar, chain icon): a see-through layer; click any control with a link target (knob, fader, pan),
+  move a MIDI knob, repeat; "CC n" badges on linked controls; a new link replaces the old one; Esc ends.
+- **Send cables** in the Mixer: a patch lead with 3.5 mm plugs from each send knob into a jack under the bus it feeds;
+  thickness follows the send level; light runs along it while the source plays. Settings › Theme toggle.
+- **Last touched control**: Alt+A adds its automation lane, Alt+L links it to a MIDI knob (`lastTouched()`).
+- **Animations** (follow Settings › Theme › Animations): beat pulse on the position display, a fade when a deck
+  changes view, a flash on a newly added effect card.
+- **Analog emulations** (Mixer › Add effect › Analog emulation, and in their usual categories): Tape machine, Opto
+  compressor, Bus compressor (VCA), FET compressor, Spring reverb, Plate reverb (Dattorro topology), Passive EQ.
+  Original designs; each has a behavioural self-test check.
+- **Universal modulation**: `Project::mods` (LFOs and envelope followers, saved as "mods"), applied every block by
+  `Graph::applyMods` to any target id (bus / channel level and pan, effect parameters) on top of automation, exports
+  included. Right-click any knob or fader › Modulate with...; the Modulation view (10th view, `ModView.h`). Not yet:
+  plug-in parameters and synth parameters as targets (they need target ids), a modulation ring on modulated knobs.
+  The Electron edition ignores "mods" (and may drop them when it saves).
+
+### Plan for the larger ideas on the list (not built yet)
+
+In rough order of value for effort; each is a project of its own:
+1. **More modulation targets and sources**: synth / sampler parameters and plug-in parameters as target ids; MIDI
+   (velocity, aftertouch, a CC) and a step sequencer as sources; a ring on modulated knobs. Builds on `applyMods`.
+2. **Back-panel patching (CV-style)**: a "flip" of the Mixer showing each strip's inputs / outputs / side-chain and
+   modulation jacks, using the cable drawing already in `MixerView::paintCables`; dragging a cable creates a send, a
+   side-chain key or a modulation target. Mostly UI over routing and modulation that already exist.
+3. **Mastering page**: a view listing the song's export versions (or several projects) in order, each with its own
+   mastering chain, gaps / crossfades, metadata (title, artist, ISRC) and artwork, re-rendering when a song changes,
+   exporting an album (WAV / FLAC / MP3 with tags). Uses the offline renderer.
+4. **Chunks / scenes**: several independent arrangements in one project (the arrangement switcher `arrs` is a start),
+   each with its own mixer state snapshot, switchable live.
+5. **Mixed-media tracks**: let a song track hold pattern clips and audio clips together (today: pattern clips on tracks,
+   audio clips on their own) and, later, video (JUCE's video module) for scoring.
+6. **Actions and scripting**: user-defined actions (sequences of existing `runAction` ids with arguments) bound to
+   keys; later a script engine (JUCE's JavaScript engine, `juce_javascript`) with an API over the document.
+7. **Multi-point (source / destination) editing**: three- and four-point editing of audio clips against a source
+   take, for comping.
+8. **Node-based environment** (custom MIDI / mixer routing with transformers, cross-faders, mute groups): a large
+   editor; parts of it (MIDI transformers, cross-fader) can come first as Rack / Mixer features.
+9. **Network sync / distributed processing**: Ableton Link (open source, GPL-2 or proprietary licence) for tempo sync
+   across apps and machines is the practical first step; distributing DSP across computers builds on the plug-in
+   server's WebSocket protocol but needs latency compensation first.

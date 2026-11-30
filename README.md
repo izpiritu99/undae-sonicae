@@ -55,9 +55,12 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
 - **Piano Roll**: draw, select, slice, erase and more; velocity lane; snap with triplets; scale highlight and lock;
   ghost notes; quantise, legato, chop, arpeggiate, strum, humanise; slides; loops.
 - **Song**: pattern and audio clips on tracks, automation lanes (draw them or record fader moves).
-- **Mixer**: master, insert and send buses with free routing, side chains and the peak controller (ducking);
+- **Mixer**: master, insert and send buses with free routing (drawn as patch cables), side chains and the peak controller (ducking);
   per-bus effect chains with bypass and reordering, effect categories and ready-made chains (vocal strip, drum bus,
   mastering and more).
+- **Universal modulation**: LFOs (free or synced) and envelope followers that move any knob or fader (levels, pans,
+  effect parameters), each target with its own depth; right-click a control › Modulate with…, and the Modulation view.
+- **Analog emulations**: tape machine, opto / bus (VCA) / FET compressors, spring and plate reverbs, passive EQ.
 - **Built-in effects**: EQ, parametric and dynamic EQ, filter, auto-filter, compressor, multiband, limiter, gate,
   transient shaper, de-esser, saturator, distortion, amp, lo-fi, bitcrush, reverb, Vault (FDN) reverb, IR reverb,
   delays (plain, tempo, multi-tap), chorus, ensemble, phaser, flanger, rotary speaker, auto-pan, trance gate, ring mod,
@@ -71,8 +74,10 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   uses a computer's plug-ins over Wi-Fi.
 - **Sound Design**: build one-shot sounds and send them to the rack. **Audio Lab**: key, tempo, audio to notes.
   **Library**: the 808 and Studio kits, stock sounds, your imports.
-- **Recording and MIDI**: audio and MIDI recording, loop record, MIDI keyboards (notes, pitch bend, controllers), an
-  on-screen and a typing keyboard, `.mid` import and export.
+- **Recording and MIDI**: audio and MIDI recording, loop record, blend or replace recorded notes, input monitoring,
+  a metronome that stays out of microphone takes (or plays on its own headphone outputs), MIDI keyboards (notes, pitch
+  bend, controllers), one-click Link mode to map any control to a controller knob, an on-screen and a typing keyboard,
+  `.mid` import and export.
 - **Export**: WAV, FLAC, Ogg Vorbis and MP3 (through LAME), at 16 / 24 / 32-bit and 44.1 to 96 kHz.
 - **Workspace**: up to four decks of views, each switchable, and floating decks; 8 themes, custom accent, background
   photo with dimming and deck transparency, interface size, density; rebindable hotkeys; undo / redo, autosave,
