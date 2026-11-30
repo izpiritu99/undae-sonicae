@@ -76,7 +76,10 @@ struct Link { std::string id, target; int ch = 0, cc = 0; };   // a MIDI control
 // number of targets (the same ids automation and MIDI links use), each by its own depth (-1..1, a share of the range).
 // lo / hi: the target's range, kept here so the engine needs no UI specs.
 struct ModTarget { std::string target; double amt = 0.3, lo = 0, hi = 1; };
-struct Modulator { std::string id, name, kind = "lfo", shape = "sine", sync = "1/4", src; double rate = 1, phase = 0, rel = 0.2; bool on = true; std::vector<ModTarget> targets; };
+// kind: "lfo", "env" (src: a bus), "cc" (src: controller number), "vel" (the last note's velocity), "steps" (a 16-step
+// sequence of 0..1 values, one step per `sync` note length)
+struct Modulator { std::string id, name, kind = "lfo", shape = "sine", sync = "1/4", src; double rate = 1, phase = 0, rel = 0.2; bool on = true; std::vector<ModTarget> targets;
+                   std::vector<double> steps = std::vector<double>(16, 0.5); };
 
 struct Project {
     std::string name = "Untitled";
@@ -84,8 +87,8 @@ struct Project {
     std::vector<Channel> channels; std::vector<Pattern> patterns; std::vector<Bus> buses;
     int tracks = 6; std::vector<Clip> clips; std::vector<AudioClip> audio; std::vector<AutoLane> autos; std::vector<Marker> markers;
     std::vector<Link> links; std::vector<Modulator> mods; std::string rackGroup;
-    struct Arr { std::string id, name; juce::var song; };   // arrangements: the current one is the song above, the others keep their song as JSON
-    std::vector<Arr> arrs; std::string arrCur;   // rack filter: "" all, "-" unsorted, or a group name
+    struct Arr { std::string id, name; juce::var song, mixer; };   // arrangements: the current one is the song above, the others keep their song (and, with arrMixer, their mixer) as JSON
+    std::vector<Arr> arrs; std::string arrCur; bool arrMixer = false;   // arrMixer: each arrangement keeps its own mixer state (chunks / scenes)   // rack filter: "" all, "-" unsorted, or a group name
     // samples carried inside the file (id -> encoded audio file bytes, and their names); shared by every snapshot
     struct Embedded { std::map<std::string, juce::MemoryBlock> data; std::map<std::string, std::string> names; };
     std::shared_ptr<Embedded> embedded = std::make_shared<Embedded>();
@@ -109,5 +112,7 @@ void saveProject(const Project& p, const juce::File& file);   // .undae.json wit
 std::string newId();   // like util.js uid()
 juce::var songToVar(const Project& p);                 // the current song (tracks, clips, audio, automation, markers) as JSON
 void songFromVar(Project& p, const juce::var& song);   // replace the current song
+juce::var mixerToVar(const Project& p);               // the mixer's state (levels, pans, mutes, solos, sends, effect settings) by bus id
+void mixerFromVar(Project& p, const juce::var& mix);   // put it back on the buses and effects that still exist
 
 }   // namespace us

@@ -57,6 +57,7 @@ public:
     void play(Mode mode, const std::string& patId, double fromTick = 0, double countInBars = 0);   // count-in: that many bars of clicks first
     void panic();                    // silence every voice and plug-in now
     std::atomic<bool> metronome{ false };   // a click on every beat while playing (accent on the bar)
+    static void setController(int cc, double value01);   // a MIDI controller moved (modulation source "cc")
     // The click never reaches a recording directly (takes are the device input only), but a microphone hears it from the
     // speakers. So: its level, what it does while an audio take runs, and an optional separate output pair (headphones).
     std::atomic<float> clickGain{ 1.f };

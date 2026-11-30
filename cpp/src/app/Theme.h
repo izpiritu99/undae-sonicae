@@ -88,6 +88,7 @@ inline const std::map<std::string, std::pair<const char*, bool>>& iconDefs() {
         { "metro", { "M9 3h6l4 18H5zM12 16l5-10", false } }, { "undo", { "M8 5L3 10l5 5M3 10h11a5 5 0 0 1 0 10h-4", false } }, { "redo", { "M16 5l5 5-5 5M21 10H10a5 5 0 0 0 0 10h4", false } },
         { "keys", { "M3 5h18v14H3zM8 5v8M12 5v8M16 5v8M9 13v6M15 13v6", false } },
         { "mod", { "M2 12c2.5-7 5-7 7.5 0s5 7 7.5 0M19 12h3M20.5 9v6", false } },
+        { "master", { "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", false } },
         { "link", { "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2", false } }, { "menu", { "M4 6h16M4 12h16M4 18h16", false } }, { "plus", { "M12 5v14M5 12h14", false } },
         { "draw", { "M4 20l1-4L16 5l3 3L8 19z", false } }, { "select", { "M4 4h4M12 4h4M20 4v4M20 12v4M20 20h-4M12 20H8M4 20v-4M4 12V8", false } },
         { "slice", { "M5 19L19 5M14 5h5v5", false } }, { "erase", { "M7 20h11M5 13l7-8 7 6-6 8H9z", false } },
@@ -470,6 +471,8 @@ inline std::map<std::string, std::vector<juce::Component::SafePointer<juce::Comp
 inline double& knobClip() { static double v = std::numeric_limits<double>::quiet_NaN(); return v; }
 // the link target of the last control the user moved (Alt+A: an automation lane for it; Alt+L: link it to a MIDI knob)
 inline std::string& lastTouched() { static std::string s; return s; }
+// targets some modulator moves: their knobs wear a modulation ring (kept up to date by the window)
+inline std::set<std::string>& modulatedTargets() { static std::set<std::string> s; return s; }
 
 class Knob : public juce::Component, public LongPressTarget, private juce::Timer {
 public:
@@ -508,6 +511,11 @@ public:
         if (!showCaption) return;
         g.setColour(showing ? ACCENT2 : DIM); g.setFont(font(FS * (size == Xs ? 0.68f : 0.78f)));
         g.drawFittedText(showing ? fmt(s.getValue()) : caption, getLocalBounds().removeFromBottom(capH()), juce::Justification::centredTop, 1, 0.85f);
+    }
+    void paintOverChildren(juce::Graphics& g) override {   // a modulated control: a ring around the dial
+        if (link.empty() || !modulatedTargets().count(link)) return;
+        auto b = s.getBounds().toFloat().expanded(2.5f); juce::Path p; p.addCentredArc(b.getCentreX(), b.getCentreY(), b.getWidth() / 2, b.getHeight() / 2, 0, 0, juce::MathConstants<float>::twoPi, true);
+        float dash[] = { 3.f, 2.5f }; juce::Path d; juce::PathStrokeType(1.4f).createDashedStroke(d, p, dash, 2); g.setColour(ACCENT2.withAlpha(0.9f)); g.fillPath(d);
     }
     void mouseDown(const juce::MouseEvent& e) override { pressValue = s.getValue(); if (e.mods.isPopupMenu() || touchMenu()) { menu(); } }
     void mouseUp(const juce::MouseEvent& e) override { if (!e.mouseWasDraggedSinceMouseDown() && !e.mods.isPopupMenu()) showVal(); }

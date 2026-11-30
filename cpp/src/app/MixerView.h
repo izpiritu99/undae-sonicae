@@ -25,6 +25,9 @@ public:
         stripsView.setViewedComponent(&strips, false); stripsView.setScrollBarsShown(true, true); addAndMakeVisible(stripsView);
         fxView.setViewedComponent(&fx, false); fxView.setScrollBarsShown(true, false); addAndMakeVisible(fxView);
         strips.o = this; fx.o = this; strips.addAndMakeVisible(addBusB);
+        backPanel.o = this; strips.addChildComponent(backPanel); strips.addAndMakeVisible(backB);
+        backB.setTooltip("Turn the mixer round: patch sends, the master link and side-chain keys with cables");
+        backB.onClick = [this] { back = !back; backB.setOn(back); backPanel.setVisible(back); layoutStrips(); strips.repaint(); };
         addBusB.setTooltip("Click: add an insert bus - Right-click: add a send bus"); addBusB.onClick = [this] { newInsert(); }; addBusB.onRight = [this] { cur = newSend(); doc.commit(); };
         rebuild(); startTimerHz(30);
     }
@@ -181,7 +184,94 @@ private:
             else if (dbR.contains(e.getPosition()) && e.y > dbR.getY() + 12) { hold = 0; repaint(); }
         }
     };
-    struct Strips : juce::Component { MixerView* o = nullptr; void paintOverChildren(juce::Graphics& g) override { o->paintCables(g); } };
+    struct Strips : juce::Component { MixerView* o = nullptr; void paintOverChildren(juce::Graphics& g) override { if (!o->back) o->paintCables(g); } };
+
+    // --- the back panel: the strips turned round. Each bus shows IN, SIDE and OUT jacks; cables show its sends, its link to
+    // the master and the side-chain keys taken from it. Drag from OUT to another bus's IN: a send (or, into the master, the
+    // master link); to SIDE: that bus's gate / ducker / vocoder listens to it. Right-click IN or SIDE: remove a cable.
+    bool back = false; Btn backB{ "Back", Btn::Mini };
+    struct BackPanel : juce::Component {
+        MixerView* o = nullptr; std::optional<std::string> dragFrom; juce::Point<float> dragAt;
+        enum Jack { In, Side, Out };
+        juce::Point<float> jack(const Strip& s, Jack j) const {
+            const auto b = s.getBounds().toFloat();
+            return j == Out ? juce::Point<float>(b.getCentreX(), b.getBottom() - 22) : juce::Point<float>(b.getX() + b.getWidth() * (j == In ? 0.3f : 0.7f), b.getY() + 46);
+        }
+        Strip* stripOf(const std::string& id) const { for (auto* s : o->list) if (s->id == id) return s; return nullptr; }
+        std::pair<Strip*, int> hit(juce::Point<float> p) const {
+            for (auto* s : o->list) for (int j = 0; j < 3; j++) { if (s->master && j != In) continue; if (jack(*s, (Jack)j).getDistanceFrom(p) < 11) return { s, j }; }
+            return { nullptr, -1 };
+        }
+        static juce::Path cable(juce::Point<float> a, juce::Point<float> b) {
+            juce::Path p; p.startNewSubPath(a); const float sag = 40 + std::abs(b.x - a.x) * 0.12f;
+            p.cubicTo(a.x, a.y + sag, b.x, std::max(a.y, b.y) + sag * 0.6f, b.x, b.y); return p;
+        }
+        void drawCable(juce::Graphics& g, juce::Point<float> a, juce::Point<float> b, juce::Colour c, bool dashed) {
+            auto p = cable(a, b); g.setColour(juce::Colours::black.withAlpha(0.35f)); g.strokePath(p, juce::PathStrokeType(4.5f), juce::AffineTransform::translation(0, 2));
+            if (dashed) { float d[] = { 7, 4 }; juce::Path q; juce::PathStrokeType(3).createDashedStroke(q, p, d, 2); g.setColour(c); g.fillPath(q); }
+            else { g.setColour(c); g.strokePath(p, juce::PathStrokeType(3, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
+        }
+        void socket(juce::Graphics& g, juce::Point<float> p, const juce::String& label, bool lit) {
+            g.setColour(BG); g.fillEllipse(p.x - 8, p.y - 8, 16, 16); g.setColour(lit ? ACCENT2 : LINE.brighter(0.4f)); g.drawEllipse(p.x - 8, p.y - 8, 16, 16, 2);
+            g.setColour(juce::Colours::black); g.fillEllipse(p.x - 3, p.y - 3, 6, 6);
+            g.setColour(DIM); g.setFont(mono(FS * 0.62f)); g.drawText(label, (int)p.x - 22, (int)p.y - 22, 44, 11, juce::Justification::centred);
+        }
+        void paint(juce::Graphics& g) override {
+            auto& doc = o->doc;
+            for (auto* s : o->list) {   // the panel over each strip
+                auto r = s->getBounds().toFloat(); g.setColour(mix(BG3, BG, 0.3f).withAlpha(0.94f)); g.fillRoundedRectangle(r, RAD()); g.setColour(LINE); g.drawRoundedRectangle(r.reduced(0.5f), RAD(), 1);
+                g.setColour(TEXT); g.setFont(fontB(FS * 0.86f)); g.drawText(s->num + " " + s->title, r.withHeight(24).reduced(6, 0).toNearestInt(), juce::Justification::centredLeft, true);
+                for (int i = 0; i < 6; i++) { g.setColour(BG.withAlpha(0.5f)); g.fillEllipse(r.getX() + 6, r.getY() + 70 + i * 50.f, 4, 4); g.fillEllipse(r.getRight() - 10, r.getY() + 70 + i * 50.f, 4, 4); }   // screws
+                socket(g, jack(*s, In), "IN", false); if (!s->master) { socket(g, jack(*s, Side), "SIDE", false); socket(g, jack(*s, Out), "OUT", (bool)dragFrom && *dragFrom == s->id); }
+            }
+            int si = 0;
+            for (auto* s : o->list) {   // cables: sends, master links, side-chain keys
+                const auto* b = doc.bus(s->id); if (!b) { si++; continue; } const juce::Colour col = juce::Colour::fromHSV((float)std::fmod(0.58 + si * 0.137, 1.0), 0.62f, 0.95f, 1.f);
+                if (!s->master) {
+                    for (auto& sd : b->sends) if (auto* d = stripOf(sd.to)) drawCable(g, jack(*s, Out), jack(*d, In), col, false);
+                    if (b->toMaster) if (auto* m = stripOf("master")) drawCable(g, jack(*s, Out), jack(*m, In), col.withAlpha(0.45f), false);
+                }
+                for (auto& f : b->fx) { const auto src = f.str("src", ""); if (!src.empty()) if (auto* from = stripOf(src)) drawCable(g, jack(*from, Out), jack(*s, Side), col.brighter(0.3f), true); }
+                si++;
+            }
+            if (dragFrom) if (auto* s = stripOf(*dragFrom)) drawCable(g, jack(*s, Out), dragAt, ACCENT, false);
+            g.setColour(DIM); g.setFont(font(FS * 0.8f)); g.drawText(u8("Back panel: drag OUT → IN for a send, OUT → SIDE for a side-chain key. Right-click IN / SIDE to remove."), 10, getHeight() - 18, getWidth() - 20, 16, juce::Justification::centredLeft);
+        }
+        void mouseDown(const juce::MouseEvent& e) override {
+            auto [s, j] = hit(e.position); if (!s) return;
+            if (e.mods.isPopupMenu()) { removeMenu(*s, j); return; }
+            if (j == Out) { dragFrom = s->id; dragAt = e.position; repaint(); }
+        }
+        void mouseDrag(const juce::MouseEvent& e) override { if (dragFrom) { dragAt = e.position; repaint(); } }
+        void mouseUp(const juce::MouseEvent& e) override {
+            if (!dragFrom) return; const auto from = *dragFrom; dragFrom.reset(); repaint();
+            auto [s, j] = hit(e.position); auto& doc = o->doc; if (!s || s->id == from) return;
+            auto* fb = doc.bus(from); if (!fb) return;
+            if (j == In) {
+                if (s->master) { fb->toMaster = true; doc.commit(); return; }
+                for (auto& sd : fb->sends) if (sd.to == s->id) { toast("Already sending there"); return; }
+                if (doc.reaches(s->id, from)) { toast("That would make a loop (the sound would feed back into itself)"); return; }
+                fb->sends.push_back({ s->id, 0.5 }); doc.commit(); toast("Send " + juce::String(fb->name) + u8(" → ") + juce::String(doc.bus(s->id)->name));
+            } else if (j == Side) {
+                auto* tb = doc.bus(s->id); if (!tb) return;
+                for (auto& f : tb->fx) if (auto* sp = fxSpec(f.type)) for (auto& q : sp->params) if (std::string(q.k) == "src") { f.p.set("src", juce::String(from)); doc.commit(); toast(juce::String(sp->name) + " on " + juce::String(tb->name) + " now listens to " + juce::String(fb->name)); return; }
+                toast("Add a gate, ducker (peak controller) or vocoder to " + juce::String(tb->name) + " first: its side-chain is what SIDE feeds");
+            }
+        }
+        void removeMenu(Strip& s, int j) {
+            auto& doc = o->doc; Menu m; const std::string to = s.id; int n = 0;
+            if (j == In) for (auto& b : doc.p.buses) {
+                const auto from = b.id;
+                for (auto& sd : b.sends) if (sd.to == to) { n++; m.item("Remove send from " + juce::String(b.name), [&doc, from, to] { if (auto* x = doc.bus(from)) { x->sends.erase(std::remove_if(x->sends.begin(), x->sends.end(), [&](auto& q) { return q.to == to; }), x->sends.end()); doc.commit(); } }); }
+                if (s.master && b.toMaster && b.kind != "master") { n++; m.item("Unlink " + juce::String(b.name) + " from the master", [&doc, from] { if (auto* x = doc.bus(from)) { x->toMaster = false; doc.commit(); } }); }
+            }
+            if (j == Side) if (auto* tb = doc.bus(to)) for (auto& f : tb->fx) { const auto src = f.str("src", ""); if (src.empty()) continue; const auto fid = f.id; auto* fb = doc.bus(src); n++;
+                m.item("Remove side-chain key from " + (fb ? juce::String(fb->name) : juce::String(src)), [&doc, to, fid] { if (auto* x = doc.bus(to)) for (auto& q : x->fx) if (q.id == fid) q.p.set("src", juce::String()); doc.commit(); }); }
+            if (!n) m.item("No cables here", [] {}, false);
+            m.show(atMouse());
+        }
+    };
+    BackPanel backPanel;
     bool hasSends() const { for (auto* s : list) if (!s->sendTo.empty()) return true; return false; }
     // Send cables: a patch lead from each send knob, sagging under the strips, into a jack at the bottom of the bus it feeds,
     // with 3.5 mm plugs at both ends; thickness follows the send level, and while the source bus plays, light runs along it.
@@ -259,11 +349,12 @@ private:
         void mouseDown(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) return; juce::MessageManager::callAsync([o = o, id = id, to = to] { if (auto* x = o->doc.bus(id)) { x->sends.erase(std::remove_if(x->sends.begin(), x->sends.end(), [&](auto& s) { return s.to == to; }), x->sends.end()); o->doc.commit(); } }); } };
     static std::string fxName(const std::string& type, const us::FxSlot& f) { if (type == "plugin") return f.str("name", "Plug-in"); if (auto* s = fxSpec(type)) return s->name; return type; }
     void layoutStrips() {
-        const int gutter = hasSends() && doc.pb("mixCables", true) ? 56 : 0;   // room under the strips for the send cables to sag into
+        const int gutter = back ? 70 : hasSends() && doc.pb("mixCables", true) ? 56 : 0;   // room under the strips for the cables to sag into
         const int H = std::max(200, stripsView.getHeight() - (stripsView.isHorizontalScrollBarShown() ? 10 : 0) - 16 - gutter); const int sw = juce::roundToInt(96 * style().scale); int x = 8, maxH = H;
         for (auto* s : list) { s->setSize(sw, H); const int need = s->layoutH(H); if (need > H) { s->setSize(sw, need); s->layoutH(need); maxH = std::max(maxH, need); } s->setTopLeftPosition(x, 8); x += sw + 6; }
-        addBusB.setBounds(x, 8, 38, std::min(H, 220)); x += 46;
+        addBusB.setBounds(x, 8, 38, std::min(H, 220)); backB.setBounds(x, 8 + std::min(H, 220) + 8, 38, 22); x += 46;
         strips.setSize(std::max(x, stripsView.getWidth()), maxH + 16 + gutter);
+        backPanel.setBounds(0, 0, addBusB.getX() - 4, strips.getHeight()); if (back) backPanel.toFront(false);   // the buttons stay reachable
     }
 
     // --- the effect slots of the selected bus ---

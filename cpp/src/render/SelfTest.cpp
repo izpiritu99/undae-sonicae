@@ -10,6 +10,7 @@
 #include "engine/Effects.h"
 #include "engine/Voices.h"
 #include "engine/Writer.h"
+#include "engine/Album.h"
 #include "app/Presets.h"
 
 static int fails = 0;
@@ -54,11 +55,36 @@ int main(int argc, char** argv) {
         auto spread = [&](int blocks) { float lo = 1e9f, hi = 0; std::vector<float> L(512), R(512); for (int b = 0; b < blocks; b++) { eng.process(L.data(), R.data(), 512); float pk = 0; for (float v : L) pk = std::max(pk, std::abs(v)); if (b > 4) { lo = std::min(lo, pk); hi = std::max(hi, pk); } } return 20 * std::log10((hi + 1e-9f) / (lo + 1e-9f)); };
         const double withMod = spread(200);
         doc.p.mods.back().on = false; doc.commit(); run(eng, 10); const double without = spread(100);
+        // step sequencer and MIDI controller sources on the same target
+        us::Modulator st; st.id = us::newId(); st.kind = "steps"; st.sync = "1/16"; for (size_t i = 0; i < st.steps.size(); i++) st.steps[i] = i % 2 ? 0.0 : 1.0;
+        st.targets.push_back({ "bus:master:vol", -0.3, 0.0, 1.25 }); doc.p.mods.push_back(st); doc.commit(); run(eng, 10);   // 0.6 / 0.225: 8.5 dB
+        const double steps = spread(200); doc.p.mods.pop_back();
+        us::Modulator cc; cc.id = us::newId(); cc.kind = "cc"; cc.src = "20"; cc.targets.push_back({ "bus:master:vol", -0.4, 0.0, 1.25 }); doc.p.mods.push_back(cc); doc.commit();
+        auto levelAt = [&](double v) { us::Engine::setController(20, v); run(eng, 40); std::vector<float> L(512), R(512); float pk = 0; for (int b = 0; b < 10; b++) { eng.process(L.data(), R.data(), 512); for (float x : L) pk = std::max(pk, std::abs(x)); } return pk; };
+        const double ccDb = 20 * std::log10(levelAt(0) / std::max(1e-9f, levelAt(1)));   // 0.6 vs 0.6 - 0.5 = 0.1: 15.6 dB
+        doc.p.mods.pop_back(); us::Engine::setController(20, 0);
+        check(steps > 7 && steps < 10 && ccDb > 13 && ccDb < 18, "modulation sources: a step sequence swings the level " + std::to_string(steps) + " dB (8.5 expected), a MIDI controller from 0 to full takes it down " + std::to_string(ccDb) + " dB (15.6 expected)");
         const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("undae-selftest-mods.undae.json"); doc.p.mods.back().on = true;
         us::saveProject(doc.p, file); const auto back = us::loadProject(file); file.deleteFile();
         const bool kept = back.mods.size() == doc.p.mods.size() && !back.mods.empty() && back.mods.back().targets.size() == 1 && back.mods.back().shape == "square" && back.mods.back().targets[0].target == "bus:master:vol";
         doc.p.mods.clear(); mst = doc.bus("master"); mst->fx = fxBefore; mst->vol = volBefore; doc.commit(); run(eng, 10);
         check(withMod > 11 && withMod < 14.5 && without < 0.5 && kept, "universal modulation: a square LFO (60 %) on the master level swings a steady tone " + std::to_string(withMod) + " dB (12.7 expected; off: " + std::to_string(without) + " dB); modulators survive save and reload");
+    }
+
+    {   // chunks: with "each arrangement keeps its own mixer", switching away and back restores that arrangement's mixer
+        doc.ensureArrs(); doc.p.arrMixer = true; auto* b1 = doc.bus(doc.p.channels[0].bus); const std::string bid = b1->id; const double v0 = b1->vol;
+        b1->vol = 0.33; doc.commit(); const auto first = doc.p.arrCur;
+        us::Project::Arr a2{ us::newId(), "Second", {}, us::mixerToVar(doc.p) }; doc.p.arrs.push_back(a2); doc.switchArr(a2.id);
+        doc.bus(bid)->vol = 0.9; doc.commit(); doc.switchArr(first); const double back1 = doc.bus(bid)->vol; doc.switchArr(a2.id); const double back2 = doc.bus(bid)->vol;
+        doc.switchArr(first); doc.p.arrs.erase(std::remove_if(doc.p.arrs.begin(), doc.p.arrs.end(), [&](auto& a) { return a.name == "Second"; }), doc.p.arrs.end());
+        doc.p.arrMixer = false; doc.bus(bid)->vol = v0; doc.commit();
+        check(std::abs(back1 - 0.33) < 1e-9 && std::abs(back2 - 0.9) < 1e-9, "arrangements with their own mixer: switching restores each one's bus level (" + std::to_string(back1) + " / " + std::to_string(back2) + ")");
+    }
+    {   // mastering: the loudness meter reads a -20 dBFS stereo sine at -20 LUFS (the BS.1770 reference); the limiter holds the ceiling
+        const double sr = 48000; juce::AudioBuffer<float> b(2, (int)(sr * 3)); for (int i = 0; i < b.getNumSamples(); i++) { const float v = (float)(0.1 * std::sin(2 * 3.14159265358979 * 1000 * i / sr)); b.setSample(0, i, v); b.setSample(1, i, v); }
+        const double lufs = us::integratedLufs(b, sr);
+        b.applyGain(12.0f); us::limitTo(b, sr, -1.0); float pk = 0; for (int c = 0; c < 2; c++) for (int i = 0; i < b.getNumSamples(); i++) pk = std::max(pk, std::abs(b.getSample(c, i)));
+        check(std::abs(lufs + 20) < 0.6 && pk <= (float)us::dbToGain(-1.0) + 1e-6f, "mastering: loudness of a -20 dBFS stereo sine " + std::to_string(lufs) + " LUFS (-20 expected); limiter peak " + std::to_string(20 * std::log10(pk)) + " dB under a -1 dB ceiling");
     }
 
     {   // the metronome: heard normally; while an audio take runs it follows "While recording audio" (a microphone would

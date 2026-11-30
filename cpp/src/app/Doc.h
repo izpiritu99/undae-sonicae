@@ -54,6 +54,10 @@ public:
     void load(const juce::File& f);           // throws on a bad file
     void setProject(us::Project np, const juce::File& f = {});
     void commit();                            // an edit is done: undo step, engine, views
+    // arrangements (chunks): switch to another one; with p.arrMixer each keeps its own mixer state. keepPlaying: the
+    // transport carries on in the new arrangement (live sets) instead of stopping
+    void switchArr(const std::string& id, bool keepPlaying = false);
+    void ensureArrs();
     void live();                              // an edit is under way (dragging): engine only
     void undo(); void redo();
     bool canUndo() const { return hi > 0; } bool canRedo() const { return hi + 1 < (int)hist.size(); }

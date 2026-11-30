@@ -296,6 +296,20 @@ void Doc::deleteChannels(const std::set<std::string>& ids) {
     p.links.erase(std::remove_if(p.links.begin(), p.links.end(), [&](auto& l) { for (auto& id : ids) if (l.target.rfind("ch:" + id + ":", 0) == 0 || l.target.rfind("plug:" + id + ":", 0) == 0) return true; return false; }), p.links.end());
     chSel.clear(); if (ids.count(ch) || !chan()) ch = p.channels.empty() ? "" : p.channels[0].id;
 }
+void Doc::ensureArrs() {
+    if (p.arrs.empty()) { p.arrs.push_back({ us::newId(), "Arrangement", {}, {} }); p.arrCur = p.arrs[0].id; }
+    bool ok = false; for (auto& a : p.arrs) ok |= a.id == p.arrCur; if (!ok) p.arrCur = p.arrs[0].id;
+}
+void Doc::switchArr(const std::string& id, bool keepPlaying) {
+    ensureArrs(); if (id == p.arrCur) return; us::Project::Arr* cur = nullptr; us::Project::Arr* next = nullptr;
+    for (auto& a : p.arrs) { if (a.id == p.arrCur) cur = &a; if (a.id == id) next = &a; } if (!next) return;
+    if (eng.isPlaying() && !keepPlaying) eng.stop();
+    if (cur) { cur->song = us::songToVar(p); if (p.arrMixer) cur->mixer = us::mixerToVar(p); }
+    const int tracks = p.tracks; juce::var nv = next->song, nm = next->mixer; next->song = juce::var(); next->mixer = juce::var(); p.arrCur = id;
+    if (nv.isObject()) us::songFromVar(p, nv); else { p.clips.clear(); p.audio.clear(); p.autos.clear(); p.markers.clear(); p.tracks = tracks; }
+    if (p.arrMixer && nm.isObject()) us::mixerFromVar(p, nm);
+    commit();
+}
 std::optional<Doc::Target> Doc::target(const std::string& t) {
     juce::StringArray parts; parts.addTokens(juce::String(t), ":", ""); if (parts.size() < 2) return std::nullopt;
     const std::string kind = parts[0].toStdString(), id = parts[1].toStdString(), key = parts.size() > 2 ? parts[2].toStdString() : "";

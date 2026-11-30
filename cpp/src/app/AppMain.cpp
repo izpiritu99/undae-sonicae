@@ -19,6 +19,7 @@
 #include "LabView.h"
 #include "LibView.h"
 #include "ModView.h"
+#include "MasterView.h"
 #include "RackView.h"
 #include "SettingsView.h"
 #include "RollView.h"
@@ -48,7 +49,7 @@ namespace ui {
 struct ViewDef { const char* id; const char* label; const char* icon; };
 inline const std::vector<ViewDef>& views() {
     static const std::vector<ViewDef> v = { { "rack", "Rack", "rack" }, { "roll", "Piano Roll", "roll" }, { "song", "Song", "song" }, { "mixer", "Mixer", "mixer" }, { "inst", "Instrument", "inst" },
-        { "design", "Sound Design", "design" }, { "lab", "Audio Lab", "lab" }, { "lib", "Library", "lib" }, { "set", "Settings", "set" }, { "mod", "Modulation", "mod" } };
+        { "design", "Sound Design", "design" }, { "lab", "Audio Lab", "lab" }, { "lib", "Library", "lib" }, { "set", "Settings", "set" }, { "mod", "Modulation", "mod" }, { "master", "Mastering", "master" } };
     return v;
 }
 
@@ -489,6 +490,7 @@ public:
     }
     // MIDI input (MIDI thread): controller links first, then notes for the current channel
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m) override {
+        if (m.isController()) us::Engine::setController(m.getControllerNumber(), m.getControllerValue() / 127.0);   // modulation source "cc"
         if (m.isController() && m.getControllerNumber() != 64 && m.getControllerNumber() != 1) { const int ch = m.getChannel() - 1, cc = m.getControllerNumber(), v = m.getControllerValue();
             juce::MessageManager::callAsync([sp = juce::Component::SafePointer<Main>(this), ch, cc, v] { if (sp) sp->onControl(ch, cc, v); }); }
         if (m.isController() && m.getControllerNumber() == 1) { const int ch = m.getChannel() - 1, v = m.getControllerValue(); juce::MessageManager::callAsync([sp = juce::Component::SafePointer<Main>(this), ch, v] { if (sp && !sp->onControl(ch, 1, v)) sp->engine.modWheel(v / 127.0); }); return; }
@@ -531,6 +533,12 @@ public:
     void runAction(const juce::String& id) {
         if (id.startsWith("v.")) { gotoView(id.substring(2).toStdString(), {}); return; }
         if (id == "play") togglePlay(); else if (id == "pause") pauseToggle(); else if (id == "mode") setSong(!doc.song);
+        else if (id.startsWith("arr.")) {   // arrangements (chunks): straight to one, or the next / previous
+            doc.ensureArrs(); const int n = (int)doc.p.arrs.size(); int cur = 0; for (int i = 0; i < n; i++) if (doc.p.arrs[(size_t)i].id == doc.p.arrCur) cur = i;
+            const int to = id == "arr.next" ? (cur + 1) % n : id == "arr.prev" ? (cur + n - 1) % n : id.substring(4).getIntValue() - 1;
+            if (to < 0 || to >= n) { toast("There is no arrangement " + juce::String(to + 1) + " (Song view: Arrangement menu adds one)"); return; }
+            doc.switchArr(doc.p.arrs[(size_t)to].id, doc.pb("arrLive", false)); toast(u8("Arrangement · ") + juce::String(doc.p.arrs[(size_t)to].name));
+        }
         else if (id == "autoLast" || id == "linkLast") {   // the last knob or fader the user moved
             const auto t = lastTouched(); auto tg = t.empty() ? std::optional<Doc::Target>() : doc.target(t);
             if (!tg) { toast("Move a knob or fader first, then press this again"); return; }
@@ -790,6 +798,7 @@ private:
         if (v == "lab") return std::make_unique<LabView>(doc);
         if (v == "lib") return std::make_unique<LibView>(doc);
         if (v == "mod") return std::make_unique<ModView>(doc);
+        if (v == "master") return std::make_unique<MasterView>(doc);
         if (v == "set") return std::make_unique<SettingsView>(doc, ctx);
         return {};
     }
@@ -821,6 +830,9 @@ private:
           if (!doc.p.mods.empty()) mm.sep();
           mm.item("New LFO", [this, addTo] { auto md = ModView::newMod(doc, "lfo"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
           mm.item("New envelope follower", [this, addTo] { auto md = ModView::newMod(doc, "env"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
+          mm.item("New step sequencer", [this, addTo] { auto md = ModView::newMod(doc, "steps"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
+          mm.item("New MIDI controller source", [this, addTo] { auto md = ModView::newMod(doc, "cc"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
+          mm.item("New velocity source", [this, addTo] { auto md = ModView::newMod(doc, "vel"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
           m.sub(u8("Modulate with…"), mm); }
         m.head("Remote control");
         m.item(u8("Link to MIDI controller…"), [this, target] { learning = target; toast(u8("Move a knob or fader on your MIDI controller… (Esc cancels)")); });
@@ -1075,6 +1087,8 @@ private:
     }
     void changeListenerCallback(juce::ChangeBroadcaster* src) override {
         if (src == &devices) { std::unique_ptr<juce::XmlElement> x(devices.createStateXml()); if (x) { props->setValue("audio", x.get()); props->saveIfNeeded(); } return; }
+        { std::set<std::string> mt; for (auto& m : doc.p.mods) if (m.on) for (auto& t : m.targets) mt.insert(t.target);   // modulation rings on knobs
+          if (mt != modulatedTargets()) { modulatedTargets() = mt; repaint(); for (auto* d : decks) d->repaint(); } }
         patBox.clear(juce::dontSendNotification); int i = 1; for (auto& p : doc.p.patterns) patBox.addItem(juce::String(p.name), i++);
         for (size_t k = 0; k < doc.p.patterns.size(); k++) if (doc.p.patterns[k].id == doc.pat) patBox.setSelectedItemIndex((int)k, juce::dontSendNotification);
         if (!bpm.hasKeyboardFocus(true)) bpm.setText(juce::String(doc.p.bpm, doc.p.bpm == std::round(doc.p.bpm) ? 0 : 1), false);

@@ -107,26 +107,17 @@ private:
     static juce::String fmtBars(double d) { return juce::String(d, 3).trimCharactersAtEnd("0").trimCharactersAtEnd("."); }
 
     // --- arrangements: the current one lives in the project's song, the others keep theirs as JSON ----------------------
-    void ensureArrs() {
-        if (doc.p.arrs.empty()) { doc.p.arrs.push_back({ us::newId(), "Arrangement", {} }); doc.p.arrCur = doc.p.arrs[0].id; }
-        bool ok = false; for (auto& a : doc.p.arrs) ok |= a.id == doc.p.arrCur; if (!ok) doc.p.arrCur = doc.p.arrs[0].id;
-    }
-    void switchArr(const std::string& id) {
-        ensureArrs(); if (id == doc.p.arrCur) return; us::Project::Arr* cur = nullptr; us::Project::Arr* next = nullptr;
-        for (auto& a : doc.p.arrs) { if (a.id == doc.p.arrCur) cur = &a; if (a.id == id) next = &a; } if (!next) return;
-        if (doc.eng.isPlaying()) doc.eng.stop();
-        if (cur) cur->song = us::songToVar(doc.p);
-        const int tracks = doc.p.tracks; juce::var nv = next->song; next->song = juce::var(); doc.p.arrCur = id;
-        if (nv.isObject()) us::songFromVar(doc.p, nv); else { doc.p.clips.clear(); doc.p.audio.clear(); doc.p.autos.clear(); doc.p.markers.clear(); doc.p.tracks = tracks; }
-        picked.clear(); doc.commit();
-    }
+    void ensureArrs() { doc.ensureArrs(); }
+    void switchArr(const std::string& id) { picked.clear(); doc.switchArr(id, doc.pb("arrLive", false)); }
     Menu arrMenu() {
         ensureArrs(); std::string curName; for (auto& a : doc.p.arrs) if (a.id == doc.p.arrCur) curName = a.name;
         Menu m; m.head(u8("Arrangement · ") + juce::String(curName));
-        m.item(u8("Add one…"), [this] { ask("Arrangement name", "Arrangement " + juce::String((int)doc.p.arrs.size() + 1), [this](juce::String v) { if (v.isEmpty()) return; us::Project::Arr a{ us::newId(), v.toStdString(), {} }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
+        m.item(u8("Add one…"), [this] { ask("Arrangement name", "Arrangement " + juce::String((int)doc.p.arrs.size() + 1), [this](juce::String v) { if (v.isEmpty()) return; us::Project::Arr a{ us::newId(), v.toStdString(), {}, doc.p.arrMixer ? us::mixerToVar(doc.p) : juce::var() }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
+        m.item("Each arrangement keeps its own mixer", [this] { doc.p.arrMixer = !doc.p.arrMixer; doc.commit(); toast(doc.p.arrMixer ? "Switching arrangements now also switches the mixer state (levels, mutes, sends, effects)" : "Arrangements share one mixer"); }, true, doc.p.arrMixer);
+        m.item("Switch while playing (live)", [this] { doc.setp("arrLive", !doc.pb("arrLive", false)); }, true, doc.pb("arrLive", false));
         m.item(u8("Clone…"), [this, curName] { ask("Name of the copy", juce::String(curName) + " copy", [this](juce::String v) { if (v.isEmpty()) return;
             us::Project copy = doc.p; for (auto& c : copy.clips) c.id = us::newId(); for (auto& a : copy.audio) a.id = us::newId();
-            us::Project::Arr a{ us::newId(), v.toStdString(), us::songToVar(copy) }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
+            us::Project::Arr a{ us::newId(), v.toStdString(), us::songToVar(copy), doc.p.arrMixer ? us::mixerToVar(copy) : juce::var() }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
         m.item(u8("Rename…"), [this, curName] { ask("Arrangement name", juce::String(curName), [this](juce::String v) { if (v.isEmpty()) return; for (auto& a : doc.p.arrs) if (a.id == doc.p.arrCur) a.name = v.toStdString(); doc.commit(); }); });
         m.item("Delete", [this] { const auto gone = doc.p.arrCur; std::string other; for (auto& a : doc.p.arrs) if (a.id != gone) { other = a.id; break; } switchArr(other);
             doc.p.arrs.erase(std::remove_if(doc.p.arrs.begin(), doc.p.arrs.end(), [&](auto& a) { return a.id == gone; }), doc.p.arrs.end()); doc.commit(); }, doc.p.arrs.size() > 1);

@@ -124,6 +124,11 @@ struct Engine::BusNode {
     struct SendT { BusNode* to; double amt; }; std::vector<SendT> sends;
     std::vector<std::pair<Effect*, BusNode*>> sides;   // effects that listen to another bus
 };
+// modulation sources fed from outside the graph: MIDI controller values (0..1, set by the app) and the last velocity
+std::array<std::atomic<float>, 128>& controllerValues() { static std::array<std::atomic<float>, 128> v{}; return v; }
+std::atomic<float>& lastVelocity() { static std::atomic<float> v{ 0.f }; return v; }
+void Engine::setController(int cc, double value) { if (cc >= 0 && cc < 128) controllerValues()[(size_t)cc].store((float)value); }
+
 struct Engine::Strip {
     const Channel* c = nullptr; BusNode* bus = nullptr; std::shared_ptr<PluginInstance> plug;
     std::vector<std::unique_ptr<Voice>> voices; std::vector<bool> stolen; int last = -1; unsigned rr = 0;   // rr: round robin over zones
@@ -208,7 +213,7 @@ struct Engine::Graph {
 
     // Graph.trigger in the browser version. dur < 0: held until released.
     Voice* trigger(Strip& s, int note, double vel, double t, double dur, const Event* e, bool slide, double liveBend = 0, double wheel = 0, bool fromArp = false) {
-        const Channel& c = *s.c;
+        const Channel& c = *s.c; lastVelocity().store((float)vel);   // a modulation source
         if (c.arp.on && !fromArp) {   // the arpeggiator plays it: remember the note for as long as it is held
             if (s.heldN < 32) s.held[s.heldN++] = { note, vel, t, dur >= 0 ? t + dur : 1e30 };
             return nullptr;
@@ -311,7 +316,15 @@ struct Engine::Graph {
         for (auto& M : P->mods) {
             if (!M.on || M.targets.empty()) continue;
             auto& S = modSt[M.id]; double v = 0; bool bipolar = true;
-            if (M.kind == "env") {   // envelope follower: the source bus's level (post-effects, pre-fader) of the last block
+            if (M.kind == "cc") { bipolar = false; const int cc = juce::jlimit(0, 127, juce::String(M.src).getIntValue()); const double tgt = controllerValues()[(size_t)cc].load(); S.env += (tgt - S.env) * (1 - std::exp(-dt / 0.02)); v = S.env; }   // smoothed: no zipper steps
+            else if (M.kind == "vel") { bipolar = false; v = lastVelocity().load(); }
+            else if (M.kind == "steps") {
+                bipolar = false; const double len = syncBeats(M.sync);
+                double pos; if (beatPos >= 0) pos = beatPos / len; else { S.ph += (P->bpm / 60 / len) * dt; pos = S.ph; }
+                const int n16 = (int)M.steps.size(); const int k = n16 > 0 ? ((int)std::floor(pos) % n16 + n16) % n16 : 0;
+                const double tgt = n16 > 0 ? M.steps[(size_t)k] : 0; S.env += (tgt - S.env) * (1 - std::exp(-dt / 0.004)); v = S.env;   // 4 ms glide between steps
+            }
+            else if (M.kind == "env") {   // envelope follower: the source bus's level (post-effects, pre-fader) of the last block
                 bipolar = false; float pk = 0; auto it = byBus.find(M.src);
                 if (it != byBus.end()) { auto& b = *it->second; for (int i = 0; i < n && i < (int)b.tapL.size(); i++) pk = std::max({ pk, std::abs(b.tapL[(size_t)i]), std::abs(b.tapR[(size_t)i]) }); }
                 const double a = 1 - std::exp(-dt / 0.01), r = 1 - std::exp(-dt / std::max(0.02, M.rel));
@@ -334,6 +347,12 @@ struct Engine::Graph {
                 const double span = T.hi - T.lo, off = T.amt * v * span * (bipolar ? 0.5 : 1);
                 if (kind == "bus") { auto it = byBus.find(id); if (it == byBus.end()) continue; auto& b = *it->second; if (std::isnan(base)) base = key == "pan" ? b.b->pan : b.b->vol; (key == "pan" ? b.pan : b.vol) = clampd(base + off, T.lo, T.hi); }
                 else if (kind == "ch") { auto it = byChan.find(id); if (it == byChan.end()) continue; auto& s = *it->second; if (std::isnan(base)) base = key == "pan" ? s.c->pan : s.c->vol; (key == "pan" ? s.pan : s.vol) = clampd(base + off, T.lo, T.hi); }
+                else if (kind == "plug" && key.size() > 1) {   // an instrument plug-in's parameter ("v<id>"): sent only when it moves
+                    auto it = byChan.find(id); if (it == byChan.end() || !it->second->plug || !it->second->plug->ready()) continue; auto& pi = *it->second->plug;
+                    if (std::isnan(base)) base = it->second->c->plug.isObject() ? (double)it->second->c->plug.getProperty(juce::Identifier(key), T.lo) : T.lo;
+                    const int pid = juce::String(key).substring(1).getIntValue(); const double val = clampd(base + off, T.lo, T.hi), was = pi.lastSent(pid);
+                    if (std::isnan(was) || std::abs(val - was) > 1e-4) pi.param(pid, val);
+                }
                 else if (kind == "fx" && parts.size() > 3) {
                     auto it = byBus.find(id); if (it == byBus.end()) continue; BusNode& b = *it->second; const juce::Identifier pk(parts[3]);
                     for (size_t i = 0; i < b.slots.size(); i++) if (b.slots[i].id == key && b.slots[i].type != "plugin") {
