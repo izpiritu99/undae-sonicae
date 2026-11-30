@@ -1,5 +1,25 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
-own synth and sampler, 40+ built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
+own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
+
+## What's new in 0.4.0
+
+- **Universal modulation**: LFOs (sine, triangle, saw, square, random; free or synced to the song) and envelope
+  followers that move any level, pan or effect setting, each by its own depth. Right-click any knob or fader ›
+  Modulate with…, or open the new Modulation view. An envelope follower on the drums moving another bus's level makes an
+  instant side-chain duck.
+- **Analog emulations**: Tape machine, Opto compressor, Bus (VCA) compressor, FET compressor, Spring reverb, Plate
+  reverb and Passive EQ (Mixer › Add effect › Analog emulation).
+- **Link mode**: the chain button on the top bar. Click any knob, fader or pan, move a knob on your MIDI controller,
+  repeat. Linked controls show their CC number.
+- **Send cables**: the Mixer draws a patch lead from each send to the bus it feeds, with light running along it while
+  the sound plays.
+- **Recording**: the metronome no longer ends up in microphone takes (by default it plays the count-in, then goes quiet
+  while recording; or send it to outputs 3-4 for headphones; Settings › Audio › Metronome). "Blend recorded notes" in the
+  Record dialog (off: a new take replaces the channel's old notes).
+- **Workflow**: Alt+A makes an automation lane for the last control you moved, Alt+L links it to a MIDI knob;
+  wheel-click drag (with or without Shift) moves around the Song view too; a beat pulse on the position display, view
+  fades, and a flash on newly added effects.
+- Hearing yourself while recording: in the Mixer pick the bus's input (IN) and turn on Mon (use headphones).
 
 ## Downloads
 

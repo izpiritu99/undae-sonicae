@@ -38,7 +38,7 @@ codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP" && echo "signed (ad hoc): $APP"
 
 mkdir -p cpp/dist
-DMG="cpp/dist/Undae-Sonicae-0.3.0-mac.dmg"
+DMG="cpp/dist/Undae-Sonicae-0.4.0-mac.dmg"
 STAGE="$(mktemp -d)"; cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"; hdiutil create -quiet -volname "Undae Sonicae" -srcfolder "$STAGE" -format UDZO "$DMG"; rm -rf "$STAGE"
 echo "packed $DMG (open it and drag Undae Sonicae to Applications)"
