@@ -1,4 +1,4 @@
-// undae-selftest <project.undae.json>: the editing path without a window. Live edits while playing, structural edits
+﻿// undae-selftest <project.undae.json>: the editing path without a window. Live edits while playing, structural edits
 // (graph swap), undo / redo, save and reload (unknown fields kept, identical render). Prints PASS / FAIL per check.
 #include <iostream>
 #include <set>
@@ -13,6 +13,7 @@
 #include "engine/Album.h"
 #include "app/Actions.h"
 #include "app/Presets.h"
+#include "app/SourceEdit.h"
 
 static int fails = 0;
 static void check(bool ok, const std::string& what) { std::cout << (ok ? "PASS  " : "FAIL  ") << what << std::endl; if (!ok) fails++; }   // flushed: a crash still shows how far the run got
@@ -82,6 +83,18 @@ int main(int argc, char** argv) {
         ui::UserAction bad; bad.kind = "script"; bad.script = "this is not javascript("; const auto err = ui::runUserAction(bad, doc, [](const juce::String&) {});
         check(added == 4 && std::abs(vol1 - 0.5) < 1e-9 && out.contains("bpm 92") && undone && ran.joinIntoString(",") == "play,metro,save" && err.startsWith("Error"),
               "your actions and scripts: a script added " + std::to_string(added) + " notes and set the master to " + std::to_string(vol1) + " (undo restores both), steps run in order, a broken script reports an error");
+    }
+    {   // source / destination editing: 3-point keeps the source's length, 4-point stretches it to fit, both overwrite the track
+        us::Project p = doc.p; p.audio.clear(); const double barSec = p.bar() * p.secondsPerTick();
+        us::AudioClip old; old.id = us::newId(); old.sample = "old"; old.track = 2; old.start = 0; old.len = 8; p.audio.push_back(old);
+        ui::EditSource s; s.sample = "take"; s.name = "take"; s.track = 2; s.in = 1.0; s.out = 1.0 + barSec;   // one bar of take
+        const auto e3 = ui::placeSource(p, s, 2, -1);
+        const bool three = e3.empty() && p.audio.size() == 3 && std::abs(p.audio.back().len - 1) < 1e-9 && !p.audio.back().stretch
+            && std::abs(p.audio[0].len - 2) < 1e-9 && std::abs(p.audio[1].start - 3) < 1e-9 && std::abs(p.audio[1].off - 3 * barSec) < 1e-6;
+        const auto e4 = ui::placeSource(p, s, 4, 6);   // one bar into two: half speed
+        const auto& f = p.audio.back(); const bool four = e4.empty() && f.stretch && std::abs(f.len - 2) < 1e-9 && std::abs(f.bpm - p.bpm * 2) < 1e-6;
+        const bool refused = !ui::placeSource(p, s, 0, 8).empty();   // 8x: too far
+        check(three && four && refused, "source / destination editing: 3-point places one bar and splits the old clip around it, 4-point fits it into two bars (half speed), over 4x is refused");
     }
     {   // chunks: with "each arrangement keeps its own mixer", switching away and back restores that arrangement's mixer
         doc.ensureArrs(); doc.p.arrMixer = true; auto* b1 = doc.bus(doc.p.channels[0].bus); const std::string bid = b1->id; const double v0 = b1->vol;

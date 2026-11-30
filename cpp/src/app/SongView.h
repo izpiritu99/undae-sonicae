@@ -1,10 +1,11 @@
-// Song arranger (app/js/ui/song.js): pattern clips and audio clips on tracks along a bar timeline, a picker panel,
+﻿// Song arranger (app/js/ui/song.js): pattern clips and audio clips on tracks along a bar timeline, a picker panel,
 // tools (draw, paint, delete, mute, slip, slice, select, zoom, play), snap in note values, arrangements, automation lanes,
 // time markers, a time selection on the ruler (Insert / Delete space), clip groups and colours, and the Song menu.
 #pragma once
 #include "Doc.h"
 #include "Keys.h"
 #include "Theme.h"
+#include "SourceEdit.h"
 
 namespace ui {
 
@@ -75,7 +76,7 @@ private:
     struct ClipCopy { bool audio = false; us::Clip c; us::AudioClip a; };
     static std::vector<ClipCopy>& clipboard() { static std::vector<ClipCopy> v; return v; }
     std::optional<std::pair<double, double>> songSel;   // time selection (bars)
-    Btn menuB{ u8("☰") }, arrMore{ u8("▾") }, autoB{ "+ Automation" }, trackB{ "+ Track" }, zoomOut{ u8("−") }, zoomIn{ "+" }, copyB{ "Copy" }, pasteB{ "Paste" }, dupB{ "Dup" }, delB{ "Del" };
+    Btn menuB{ u8("â˜°") }, arrMore{ u8("â–¾") }, autoB{ "+ Automation" }, trackB{ "+ Track" }, zoomOut{ u8("âˆ’") }, zoomIn{ "+" }, copyB{ "Copy" }, pasteB{ "Paste" }, dupB{ "Dup" }, delB{ "Del" };
     Seg tools{ { "", "", "", "", "", "", "", "", "" }, { "draw", "paint", "erase", "mute", "slip", "slice", "select", "zoom", "playfrom" } };
     Cap snapL{ "Snap" }, arrL{ "Arrangement" }; juce::ComboBox snapBox, arrBox; juce::ScrollBar hbar{ false }, vbar{ true };
 
@@ -107,18 +108,32 @@ private:
     static juce::String fmtBars(double d) { return juce::String(d, 3).trimCharactersAtEnd("0").trimCharactersAtEnd("."); }
 
     // --- arrangements: the current one lives in the project's song, the others keep theirs as JSON ----------------------
+    // --- source / destination (three- and four-point) editing of audio: a source take with in and out points, placed over
+    // a destination track at an in point (3-point, at its own speed) or fitted between in and out (4-point, stretched);
+    // audio already on that track is trimmed or split around it (overwrite). Times: source in take seconds, song in bars.
+    static EditSource& editSrc() { static EditSource s; return s; }
+    void setSource(const us::AudioClip& a) {
+        auto& s = editSrc(); s.sample = a.sample; s.name = a.name.empty() ? std::string("take") : a.name; s.bus = a.bus; s.track = a.track;
+        s.in = a.off; s.out = a.off + a.len * barSec() / clipRatio(doc.p, a); toast(u8("Edit source: ") + juce::String(s.name) + u8(" Â· set the destination (time selection or play marker), then Place or Fit"));
+    }
+    void placeSource(bool fit) {
+        auto& s = editSrc(); const double d0 = songSel ? songSel->first : doc.songStart;
+        const auto err = ui::placeSource(doc.p, s, d0, fit && songSel ? songSel->second : -1.0);
+        if (!err.empty()) { toast(juce::String(err)); return; }
+        doc.commit(); toast(juce::String(fit ? "Fitted " : "Placed ") + juce::String(s.out - s.in, 2) + " s of " + juce::String(s.name) + " on track " + juce::String(s.track + 1));
+    }
     void ensureArrs() { doc.ensureArrs(); }
     void switchArr(const std::string& id) { picked.clear(); doc.switchArr(id, doc.pb("arrLive", false)); }
     Menu arrMenu() {
         ensureArrs(); std::string curName; for (auto& a : doc.p.arrs) if (a.id == doc.p.arrCur) curName = a.name;
-        Menu m; m.head(u8("Arrangement · ") + juce::String(curName));
-        m.item(u8("Add one…"), [this] { ask("Arrangement name", "Arrangement " + juce::String((int)doc.p.arrs.size() + 1), [this](juce::String v) { if (v.isEmpty()) return; us::Project::Arr a{ us::newId(), v.toStdString(), {}, doc.p.arrMixer ? us::mixerToVar(doc.p) : juce::var() }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
+        Menu m; m.head(u8("Arrangement Â· ") + juce::String(curName));
+        m.item(u8("Add oneâ€¦"), [this] { ask("Arrangement name", "Arrangement " + juce::String((int)doc.p.arrs.size() + 1), [this](juce::String v) { if (v.isEmpty()) return; us::Project::Arr a{ us::newId(), v.toStdString(), {}, doc.p.arrMixer ? us::mixerToVar(doc.p) : juce::var() }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
         m.item("Each arrangement keeps its own mixer", [this] { doc.p.arrMixer = !doc.p.arrMixer; doc.commit(); toast(doc.p.arrMixer ? "Switching arrangements now also switches the mixer state (levels, mutes, sends, effects)" : "Arrangements share one mixer"); }, true, doc.p.arrMixer);
         m.item("Switch while playing (live)", [this] { doc.setp("arrLive", !doc.pb("arrLive", false)); }, true, doc.pb("arrLive", false));
-        m.item(u8("Clone…"), [this, curName] { ask("Name of the copy", juce::String(curName) + " copy", [this](juce::String v) { if (v.isEmpty()) return;
+        m.item(u8("Cloneâ€¦"), [this, curName] { ask("Name of the copy", juce::String(curName) + " copy", [this](juce::String v) { if (v.isEmpty()) return;
             us::Project copy = doc.p; for (auto& c : copy.clips) c.id = us::newId(); for (auto& a : copy.audio) a.id = us::newId();
             us::Project::Arr a{ us::newId(), v.toStdString(), us::songToVar(copy), doc.p.arrMixer ? us::mixerToVar(copy) : juce::var() }; doc.p.arrs.push_back(a); switchArr(a.id); }); });
-        m.item(u8("Rename…"), [this, curName] { ask("Arrangement name", juce::String(curName), [this](juce::String v) { if (v.isEmpty()) return; for (auto& a : doc.p.arrs) if (a.id == doc.p.arrCur) a.name = v.toStdString(); doc.commit(); }); });
+        m.item(u8("Renameâ€¦"), [this, curName] { ask("Arrangement name", juce::String(curName), [this](juce::String v) { if (v.isEmpty()) return; for (auto& a : doc.p.arrs) if (a.id == doc.p.arrCur) a.name = v.toStdString(); doc.commit(); }); });
         m.item("Delete", [this] { const auto gone = doc.p.arrCur; std::string other; for (auto& a : doc.p.arrs) if (a.id != gone) { other = a.id; break; } switchArr(other);
             doc.p.arrs.erase(std::remove_if(doc.p.arrs.begin(), doc.p.arrs.end(), [&](auto& a) { return a.id == gone; }), doc.p.arrs.end()); doc.commit(); }, doc.p.arrs.size() > 1);
         return m;
@@ -205,9 +220,9 @@ private:
     void setTH(double v) { TH = (float)juce::jlimit(22.0, 140.0, std::round(v)); doc.setp("songTH", TH); tl.updateBars(); tl.repaint(); }
     void flip(const char* k) { doc.setp(k, !doc.pb(k, true)); resized(); tl.updateBars(); repaint(); tl.repaint(); }
     Menu colourItems(std::set<std::string> ids, bool patternDefault = true) {
-        Menu m; for (auto& [c, n] : clipColors()) { const std::string col = c; m.item(u8("● ") + n, [this, ids, col] { colour(ids, col); }); }
+        Menu m; for (auto& [c, n] : clipColors()) { const std::string col = c; m.item(u8("â— ") + n, [this, ids, col] { colour(ids, col); }); }
         m.item(patternDefault ? "Back to the pattern colour" : "Default colour", [this, ids] { colour(ids, ""); });
-        m.item(u8("Pick any colour…"), [this, ids] { pickColour([this, ids](juce::Colour c) { colour(ids, toHex(c)); }); });
+        m.item(u8("Pick any colourâ€¦"), [this, ids] { pickColour([this, ids](juce::Colour c) { colour(ids, toHex(c)); }); });
         return m;
     }
     // a colour picker in a call-out; the colour applies when it closes
@@ -236,6 +251,17 @@ private:
         e.item("Mute", [this] { setMute(true); }, n > 0); e.item("Unmute", [this] { setMute(false); }, n > 0);
         auto ci = colourItems(picked); e.sub("Colour", ci, n > 0); e.item("Make unique (own copy of the pattern)", [this] { makeUnique(picked); }, anyPat); e.sep();
         e.item("Insert space", [this] { insertSpace(); }, true, false, "Ctrl+Ins"); e.item("Delete space", [this] { deleteSpace(); }, true, false, "Ctrl+Del");
+        { Menu sd; auto& S = editSrc(); us::AudioClip* one = nullptr; for (auto& r : g) if (r.a && g.size() == 1) one = r.a;
+          sd.item("Use the selected audio clip as the source", [this, one] { if (one) setSource(*one); }, one != nullptr);
+          if (!S.sample.empty()) {
+              sd.head(juce::String(S.name) + u8(" Â· in ") + juce::String(S.in, 2) + u8(" s Â· out ") + juce::String(S.out, 2) + " s");
+              sd.item(u8("Source in / outâ€¦"), [this] { auto& s = editSrc(); ask("Source in and out, in seconds of the take (e.g. 1.5 4.25)", juce::String(s.in, 3) + " " + juce::String(s.out, 3), [this](juce::String v) {
+                  auto t = juce::StringArray::fromTokens(v, " ,;", ""); t.removeEmptyStrings(); if (t.size() >= 2) { auto& s2 = editSrc(); s2.in = std::max(0.0, t[0].getDoubleValue()); s2.out = std::max(s2.in + 0.01, t[1].getDoubleValue()); toast("Source in / out set"); } }); });
+              Menu tr; for (int k = 0; k < doc.p.tracks; k++) tr.item("Track " + juce::String(k + 1), [k] { editSrc().track = k; }, true, editSrc().track == k); sd.sub("Destination track", tr);
+              sd.item(u8("Place at the destination (3-point)"), [this] { placeSource(false); }, true, false, songSel ? "selection start" : "play marker");
+              sd.item(u8("Fit into the time selection (4-point)"), [this] { placeSource(true); }, songSel.has_value(), false, "stretches the source");
+          }
+          e.sep(); e.sub("Source / destination edit", sd); }
         m.sub("Edit", e);
         Menu t; t.item("Quick quantize clip starts", [this] { quantStarts(); }, true, false, "Shift+Q"); t.item("Render armed mixer buses to WAV", [] { if (renderArmed()) renderArmed()(); }, true, false, "Alt+R in the Mixer"); m.sub("Tools", t);
         Menu s; for (auto& [val, l] : snaps()) { const double vv = val; s.item(l, [this, vv] { doc.setp("songSnap", vv); sync(); }, true, std::abs(songSnap() - val) < 1e-9); } m.sub("Snap", s);
@@ -252,7 +278,7 @@ private:
         Menu mk; mk.item("Add one at the play marker", [this] { addMarker(); }, true, false, "Alt+T");
         mk.item("Loop the time selection", [this] { doc.songStart = songSel->first; startTick = doc.songStart * doc.p.bar(); toast("Playback starts at the selection; the song loops at its end"); tl.repaint(); }, songSel.has_value());
         mk.item("Clear the time selection", [this] { songSel.reset(); tl.repaint(); }, songSel.has_value());
-        for (auto& mm : doc.p.markers) { const auto id = mm.id; mk.item(u8("Delete “") + juce::String(mm.name) + u8("”"), [this, id] { doc.p.markers.erase(std::remove_if(doc.p.markers.begin(), doc.p.markers.end(), [&](auto& x) { return x.id == id; }), doc.p.markers.end()); doc.commit(); }); }
+        for (auto& mm : doc.p.markers) { const auto id = mm.id; mk.item(u8("Delete â€œ") + juce::String(mm.name) + u8("â€"), [this, id] { doc.p.markers.erase(std::remove_if(doc.p.markers.begin(), doc.p.markers.end(), [&](auto& x) { return x.id == id; }), doc.p.markers.end()); doc.commit(); }); }
         m.sub("Time markers", mk);
         auto am = arrMenu(); m.sub("Arrangements", am);
         return m;
@@ -265,14 +291,14 @@ private:
         m.item(m0 ? "Unmute" : "Mute", [this, ids, m0] { for (auto& r : all()) if (ids.count(r.id())) r.mute() = !m0; doc.commit(); });
         auto ci = colourItems(ids); m.sub("Colour", ci);
         if (p) { const auto pid = p->id;
-            m.item(u8("Rename pattern…"), [this, pid] { if (auto* pp = doc.pattern(pid)) ask("Pattern name", juce::String(pp->name), [this, pid](juce::String v) { if (auto* q = doc.pattern(pid); q && v.isNotEmpty()) { q->name = v.toStdString(); doc.commit(); } }); });
+            m.item(u8("Rename patternâ€¦"), [this, pid] { if (auto* pp = doc.pattern(pid)) ask("Pattern name", juce::String(pp->name), [this, pid](juce::String v) { if (auto* q = doc.pattern(pid); q && v.isNotEmpty()) { q->name = v.toStdString(); doc.commit(); } }); });
             m.item("Make unique", [this, ids] { makeUnique(ids); }); }
         m.item("Select all from this source", [this, id] { picked = { id }; bySource(); });
         m.item(grouped ? "Ungroup" : "Group with the selection", [this, ids, grouped] { for (auto& i : ids) picked.insert(i); if (grouped) ungroup(); else group(); });
         m.item("Duplicate", [this, ids] { picked = ids; duplicate(); });
         if (c.a) { m.sep(); const auto aid = id;
-            m.item(u8("Rename…"), [this, aid] { if (auto* a = audioById(aid)) ask("Clip name", juce::String(a->name.empty() ? "Audio" : a->name), [this, aid](juce::String v) { if (auto* x = audioById(aid); x && v.isNotEmpty()) { x->name = v.toStdString(); doc.commit(); } }); });
-            for (auto& b : doc.p.buses) { const auto bid = b.id; m.item("Play through " + doc.busLabel(b.id) + u8(" · ") + juce::String(b.name), [this, aid, bid] { if (auto* a = audioById(aid)) { a->bus = bid; doc.commit(); } }, true, c.a->bus == b.id); }
+            m.item(u8("Renameâ€¦"), [this, aid] { if (auto* a = audioById(aid)) ask("Clip name", juce::String(a->name.empty() ? "Audio" : a->name), [this, aid](juce::String v) { if (auto* x = audioById(aid); x && v.isNotEmpty()) { x->name = v.toStdString(); doc.commit(); } }); });
+            for (auto& b : doc.p.buses) { const auto bid = b.id; m.item("Play through " + doc.busLabel(b.id) + u8(" Â· ") + juce::String(b.name), [this, aid, bid] { if (auto* a = audioById(aid)) { a->bus = bid; doc.commit(); } }, true, c.a->bus == b.id); }
             m.item("Stretch to project tempo (keeps pitch)", [this, aid] { if (auto* a = audioById(aid)) { const double r0 = ratio(*a); a->stretch = !a->stretch; if (a->bpm <= 0) a->bpm = doc.p.bpm; a->len *= ratio(*a) / r0; doc.commit(); } }, true, c.a->stretch);
         }
         m.sep(); m.item("Delete", [this, ids] { drop(ids); });
@@ -282,10 +308,10 @@ private:
         auto& P = doc.p; auto add = [this](const std::string& target, double v) { if (!doc.lane(target)) { us::AutoLane l; l.id = us::newId(); l.target = target; l.pts.push_back({ 0, v }); doc.p.autos.push_back(l); } doc.commit(); };
         Menu m; m.head("Mixer buses");
         for (auto& b : P.buses) { const auto id = b.id; const double vol = b.vol, pan = b.pan;
-            m.item(doc.busLabel(b.id) + u8(" · ") + juce::String(b.name) + " level", [add, id, vol] { add("bus:" + id + ":vol", vol); });
-            m.item(doc.busLabel(b.id) + u8(" · ") + juce::String(b.name) + " pan", [add, id, pan] { add("bus:" + id + ":pan", pan); }); }
+            m.item(doc.busLabel(b.id) + u8(" Â· ") + juce::String(b.name) + " level", [add, id, vol] { add("bus:" + id + ":vol", vol); });
+            m.item(doc.busLabel(b.id) + u8(" Â· ") + juce::String(b.name) + " pan", [add, id, pan] { add("bus:" + id + ":pan", pan); }); }
         m.head("Effects");
-        for (auto& b : P.buses) for (auto& f : b.fx) if (auto* sp = fxSpec(f.type)) for (auto& q : sp->params) if (q.opts.empty()) { const auto t = "fx:" + b.id + ":" + f.id + ":" + q.k; const double v = f.num(q.k, q.def); m.item(doc.busLabel(b.id) + u8(" · ") + sp->name + " " + q.label, [add, t, v] { add(t, v); }); }
+        for (auto& b : P.buses) for (auto& f : b.fx) if (auto* sp = fxSpec(f.type)) for (auto& q : sp->params) if (q.opts.empty()) { const auto t = "fx:" + b.id + ":" + f.id + ":" + q.k; const double v = f.num(q.k, q.def); m.item(doc.busLabel(b.id) + u8(" Â· ") + sp->name + " " + q.label, [add, t, v] { add(t, v); }); }
         m.head("Channels");
         for (auto& c : P.channels) { const auto id = c.id; const double vol = c.vol, pan = c.pan;
             m.item(juce::String(c.name) + " level", [add, id, vol] { add("ch:" + id + ":vol", vol); }); m.item(juce::String(c.name) + " pan", [add, id, pan] { add("ch:" + id + ":pan", pan); }); }
@@ -298,21 +324,21 @@ private:
             if (!head) { m.head("Plug-in parameters"); head = true; }
             if (k) m.sub(label, s); else m.item(label + u8(" (not loaded yet)"), [] {}, false);
         };
-        for (auto& b : P.buses) for (auto& f : b.fx) if (f.type == "plugin") { juce::var slot(new juce::DynamicObject()); for (auto& kv : f.p) slot.getDynamicObject()->setProperty(kv.name, kv.value); plugSub(doc.busLabel(b.id) + u8(" · ") + slot.getProperty("name", "Plug-in").toString(), "fx:" + b.id + ":" + f.id, "fx:" + b.id + ":" + f.id + ":", slot); }
+        for (auto& b : P.buses) for (auto& f : b.fx) if (f.type == "plugin") { juce::var slot(new juce::DynamicObject()); for (auto& kv : f.p) slot.getDynamicObject()->setProperty(kv.name, kv.value); plugSub(doc.busLabel(b.id) + u8(" Â· ") + slot.getProperty("name", "Plug-in").toString(), "fx:" + b.id + ":" + f.id, "fx:" + b.id + ":" + f.id + ":", slot); }
         for (auto& c : P.channels) if (c.type == "plugin" && c.plug.isObject()) plugSub(juce::String(c.name), "ch:" + c.id, "plug:" + c.id + ":", c.plug);
         m.show(at(&autoB));
     }
 
     // --- picker panel -----------------------------------------------------------------------------------------------------
     struct Picker : public juce::Component {
-        SongView* o = nullptr; juce::Viewport view; juce::Component inner; Btn more{ u8("▾") }, addPat{ "+ Pattern" };
+        SongView* o = nullptr; juce::Viewport view; juce::Component inner; Btn more{ u8("â–¾") }, addPat{ "+ Pattern" };
         struct Chip : juce::Component, juce::SettableTooltipClient {
             Picker* pk = nullptr; std::string kind, id; juce::String name, sub; juce::Colour col; bool on = false;
             void paint(juce::Graphics& g) override {
                 auto r = getLocalBounds().toFloat(); juce::Path p; p.addRoundedRectangle(r, RAD() * 0.6f); g.saveState(); g.reduceClipRegion(p);
                 g.setColour(BG3.brighter(isMouseOver() ? 0.06f : 0)); g.fillRect(r); g.setColour(col); g.fillRect(r.withWidth(5)); g.restoreState();
                 if (on) { g.setColour(col); g.drawRoundedRectangle(r.reduced(1), RAD() * 0.6f, 2); }
-                auto tr = getLocalBounds().reduced(11, 3); g.setColour(TEXT); g.setFont(font(kind == "audio" ? FS * 0.92f : FS)); g.drawFittedText((kind == "audio" ? u8("〜 ") : juce::String()) + name, tr.removeFromTop(tr.getHeight() * 11 / 20), juce::Justification::centredLeft, 1, 0.8f);
+                auto tr = getLocalBounds().reduced(11, 3); g.setColour(TEXT); g.setFont(font(kind == "audio" ? FS * 0.92f : FS)); g.drawFittedText((kind == "audio" ? u8("ã€œ ") : juce::String()) + name, tr.removeFromTop(tr.getHeight() * 11 / 20), juce::Justification::centredLeft, 1, 0.8f);
                 g.setColour(DIM); g.setFont(font(FS * 0.78f)); g.drawText(sub, tr, juce::Justification::centredLeft);
             }
             void mouseEnter(const juce::MouseEvent&) override { repaint(); } void mouseExit(const juce::MouseEvent&) override { repaint(); }
@@ -357,13 +383,13 @@ private:
         void chipMenu(Chip& c) {
             const auto id = c.id; Menu m; m.head(c.name);
             if (c.kind == "pat") {
-                m.item(u8("Rename…"), [this, id] { if (auto* p = o->doc.pattern(id)) ask("Pattern name", juce::String(p->name), [this, id](juce::String v) { if (auto* q = o->doc.pattern(id); q && v.isNotEmpty()) { q->name = v.toStdString(); o->doc.commit(); } }); });
-                Menu col; for (auto& [cc, n] : clipColors()) { const std::string cs = cc; col.item(u8("● ") + n, [this, id, cs] { if (auto* p = o->doc.pattern(id)) { p->color = cs; o->doc.commit(); } }); }
+                m.item(u8("Renameâ€¦"), [this, id] { if (auto* p = o->doc.pattern(id)) ask("Pattern name", juce::String(p->name), [this, id](juce::String v) { if (auto* q = o->doc.pattern(id); q && v.isNotEmpty()) { q->name = v.toStdString(); o->doc.commit(); } }); });
+                Menu col; for (auto& [cc, n] : clipColors()) { const std::string cs = cc; col.item(u8("â— ") + n, [this, id, cs] { if (auto* p = o->doc.pattern(id)) { p->color = cs; o->doc.commit(); } }); }
                 col.item("Default colour", [this, id] { if (auto* p = o->doc.pattern(id)) { p->color.clear(); o->doc.commit(); } }); m.sub("Colour", col);
                 m.item("Select its clips", [this, id] { o->selectWhere([id](Ref& r) { return r.c && r.c->pat == id; }); });
             } else {
                 auto mine = [id](Ref& r) { return r.a && r.a->sample == id; };
-                m.item(u8("Rename…"), [this, id, nm = c.name] { ask("Clip name", nm, [this, id](juce::String v) { if (v.isEmpty()) return; for (auto& a : o->doc.p.audio) if (a.sample == id) a.name = v.toStdString(); o->doc.commit(); }); });
+                m.item(u8("Renameâ€¦"), [this, id, nm = c.name] { ask("Clip name", nm, [this, id](juce::String v) { if (v.isEmpty()) return; for (auto& a : o->doc.p.audio) if (a.sample == id) a.name = v.toStdString(); o->doc.commit(); }); });
                 std::set<std::string> ids; for (auto& a : o->doc.p.audio) if (a.sample == id) ids.insert(a.id); auto ci = o->colourItems(ids, false); m.sub("Colour", ci);
                 m.item("Select its clips", [this, mine] { o->selectWhere(mine); }); m.item("Delete all its clips", [this, ids] { o->drop(ids); });
             }
@@ -428,8 +454,8 @@ private:
                 juce::Path cp; cp.addRoundedRectangle(rc, RAD() * 0.5f); g.saveState(); g.reduceClipRegion(cp);
                 g.setColour(col); g.fillRect(rc); g.setColour(juce::Colours::black.withAlpha(0.18f * (r.mute() ? 0.38f : 1))); g.fillRect(rc.withLeft(rc.getRight() - 6));
                 const juce::Colour ink2 = juce::Colour(0xff16120f).withAlpha(r.mute() ? 0.4f : 1.f);
-                juce::String label = r.c ? juce::String(p->name) + (r.c->off != 0 ? u8(" ↔") : "") : juce::String(r.a->name.empty() ? "Audio" : r.a->name) + u8(" → ") + D.busLabel(r.a->bus) + (std::abs(o->ratio(*r.a) - 1) > 0.002 ? u8(" · ") + juce::String(juce::roundToInt(100 / o->ratio(*r.a))) + "% speed" : juce::String());
-                if (!r.group().empty()) label = u8("⛓ ") + label;
+                juce::String label = r.c ? juce::String(p->name) + (r.c->off != 0 ? u8(" â†”") : "") : juce::String(r.a->name.empty() ? "Audio" : r.a->name) + u8(" â†’ ") + D.busLabel(r.a->bus) + (std::abs(o->ratio(*r.a) - 1) > 0.002 ? u8(" Â· ") + juce::String(juce::roundToInt(100 / o->ratio(*r.a))) + "% speed" : juce::String());
+                if (!r.group().empty()) label = u8("â›“ ") + label;
                 g.setColour(ink2); g.setFont(fontB(FS * 0.76f)); g.drawText(label, rc.toNearestInt().reduced(6, 0).removeFromTop(17), juce::Justification::centredLeft, false);
                 if (D.pb("songPreview", true) && TH >= 30) { auto pr = rc.withTrimmedTop(18).withTrimmedBottom(2); if (r.c) drawPreview(g, *p, pr, r.c->off); else drawWave(g, *r.a, pr); }
                 g.restoreState();
@@ -606,7 +632,7 @@ private:
         void markerMenu(const std::string& id) {
             us::Marker* m = nullptr; for (auto& x : o->doc.p.markers) if (x.id == id) m = &x; if (!m) return;
             Menu mm; mm.head(juce::String(m->name));
-            mm.item(u8("Rename…"), [this, id, n = m->name] { ask("Marker name", juce::String(n), [this, id](juce::String v) { for (auto& x : o->doc.p.markers) if (x.id == id && v.isNotEmpty()) x.name = v.toStdString(); o->doc.commit(); }); });
+            mm.item(u8("Renameâ€¦"), [this, id, n = m->name] { ask("Marker name", juce::String(n), [this, id](juce::String v) { for (auto& x : o->doc.p.markers) if (x.id == id && v.isNotEmpty()) x.name = v.toStdString(); o->doc.commit(); }); });
             mm.item("Delete", [this, id] { auto& M = o->doc.p.markers; M.erase(std::remove_if(M.begin(), M.end(), [&](auto& x) { return x.id == id; }), M.end()); o->doc.commit(); });
             mm.show(atMouse());
         }
