@@ -1,7 +1,7 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
-## Since 0.4.0 (for the next release)
+## What's new in 0.5.0
 
 - **Back panel**: Mixer › Back turns the strips round; drag cables from OUT to IN for sends, to SIDE for side-chain keys.
 - **More modulation**: MIDI controllers, note velocity and a 16-step sequencer as sources; plug-in parameters as
