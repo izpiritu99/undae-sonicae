@@ -1475,7 +1475,233 @@ public:
 
 }   // namespace
 
+// =====================================================================================================================
+// Analog-modelled effects: original designs from published, standard techniques (no product is copied).
+
+static double optNum(const FxSlot& f, const char* k, const char* def) { return juce::String(f.str(k, def)).getDoubleValue(); }   // "10 ms" -> 10
+
+// --- Tape machine: record-head saturation between pre- and de-emphasis (highs saturate first, as on tape), a playback
+// head bump and high-frequency loss that follow the tape speed, wow and flutter (a slowly modulated delay), and hiss. The
+// dry path is delayed by the same base delay so the Mix control does not comb-filter.
+class TapeMachine : public Effect {
+    double drive = 2, comp = 1, out = 1, bias = 0.3, wowD = 0, flD = 0, hissG = 0; WetDry m; std::string lastKey;
+    Biquad2 pre, de, bump, hf, dc; DelayLine dl, dr, ddl, ddr; double ph1 = 0, ph2 = 0, pL = 0, pR = 0, nL = 0, nR = 0, base = 32; Rng rng{ 11 };
+    double sat(double x, double& prev) const { const double k = bias * 0.25; const double y = std::tanh(x + k + 0.1 * prev) - std::tanh(k); prev = y; return y; }   // the small memory term rounds transients (hysteresis)
+public:
+    void prepare(double s, int b) override {
+        Effect::prepare(s, b); for (auto* d : { &dl, &dr, &ddl, &ddr }) d->init((size_t)(s * 0.05));
+        pre.setType(FilterType::Highshelf); de.setType(FilterType::Highshelf); bump.setType(FilterType::Peaking); hf.setType(FilterType::Lowpass); dc.setType(FilterType::Highpass);
+        pre.set(s, 2500, 0.707, 6); de.set(s, 2500, 0.707, -6); dc.set(s, 10, 0.707, 0); base = s * 0.006;
+    }
+    void set(const FxSlot& f) override {
+        const std::string sp = f.str("speed", "15 ips"); const int i = sp.rfind("7.5", 0) == 0 ? 0 : sp.rfind("30", 0) == 0 ? 2 : 1;
+        static const double bumpF[] = { 55, 80, 110 }, hfF[] = { 9500, 15000, 19500 };
+        bump.set(sr, bumpF[i], 1.1, f.num("bump", 2)); hf.set(sr, std::min(hfF[i], sr * 0.45), 0.707, 0);
+        drive = dbToGain(f.num("drive", 6)); bias = f.num("bias", 0.3); out = dbToGain(f.num("out", 0)); m.mix(f.num("mix", 1));
+        wowD = f.num("wow", 0.15) * sr * 0.0025; flD = f.num("flutter", 0.1) * sr * 0.00025; const double h = f.num("hiss", 0.05); hissG = h > 0 ? dbToGain(-84 + h * 34) : 0;
+        const std::string key = std::to_string(drive) + "/" + std::to_string(bias);
+        if (key != lastKey) { lastKey = key; double in2 = 0, o2 = 0, pv = 0; for (int k = 0; k < 256; k++) { const double x = 0.316 * std::sin(2 * PI * k / 64); const double y = sat(x * drive, pv); if (k >= 64) { in2 += x * x; o2 += y * y; } } comp = std::sqrt(in2 / std::max(1e-12, o2)); }
+    }
+    void process(float* L, float* R, int n) override {
+        const double w1 = 2 * PI * 0.55 / sr, w2 = 2 * PI * 6.3 / sr;
+        for (int i = 0; i < n; i++) {
+            const float dryL = L[i], dryR = R[i]; ddl.push(dryL); ddr.push(dryR);
+            float l = (float)(L[i] * drive), r = (float)(R[i] * drive); pre.tick(l, r);
+            l = (float)(sat(l, pL) * comp); r = (float)(sat(r, pR) * comp); de.tick(l, r); bump.tick(l, r); hf.tick(l, r); dc.tick(l, r);
+            dl.push(l); dr.push(r); ph1 += w1; ph2 += w2; if (ph1 > 2 * PI) ph1 -= 2 * PI; if (ph2 > 2 * PI) ph2 -= 2 * PI;
+            const double d = base + wowD * std::sin(ph1) + flD * std::sin(ph2) + flD * 0.3 * std::sin(ph2 * 2.7 + 1.3);
+            double wl = dl.read(d), wr = dr.read(d + flD * 0.2);
+            if (hissG > 0) { nL += (rng.bi() - nL) * 0.3; nR += (rng.bi() - nR) * 0.3; wl += nL * hissG; wr += nR * hissG; }
+            L[i] = (float)((ddl.read(base) * m.dry + wl * m.wet) * out); R[i] = (float)((ddr.read(base) * m.dry + wr * m.wet) * out);
+        }
+    }
+};
+
+// --- Opto compressor: an optical cell's slow, smooth response. The release is program dependent and two-stage: fast at
+// first (about 60 ms), then slow (up to seconds) the longer and harder the cell has been lit. Optional high-frequency
+// emphasis in the detector; a touch of valve-like colour on the output.
+class OptoComp : public Effect {
+    double thr = -26, ratio = 3, gain = 1, g = 0, env = -120, mem = 0; bool limit = false; WetDry m; Biquad2 emph;
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); emph.setType(FilterType::Highshelf); }
+    void set(const FxSlot& f) override {
+        thr = -6 - f.num("red", 40) * 0.42; limit = f.str("mode", "compress") == "limit"; ratio = limit ? 12 : 3;
+        gain = dbToGain(f.num("gain", 6)); m.mix(f.num("mix", 1)); emph.set(sr, 3000, 0.707, f.num("emph", 0.3) * 12);
+    }
+    void process(float* L, float* R, int n) override {
+        const double aEnv = 1 - std::exp(-1 / (0.001 * sr)), rEnv = 1 - std::exp(-1 / (0.05 * sr)), aG = 1 - std::exp(-1 / (0.010 * sr));
+        const double rFast = 1 - std::exp(-1 / (0.06 * sr)), rSlow = 1 - std::exp(-1 / (2.5 * sr)), aMem = 1 - std::exp(-1 / (1.5 * sr)), knee = 6;
+        for (int i = 0; i < n; i++) {
+            float sl = L[i], sr2 = R[i]; emph.tick(sl, sr2);
+            const double lv = 20 * std::log10(std::max(std::abs(sl), std::abs(sr2)) + 1e-9);
+            env += (lv > env ? aEnv : rEnv) * (lv - env);
+            const double over = env - thr; double tgt = over <= -knee / 2 ? 0 : over >= knee / 2 ? over * (1 - 1 / ratio) : (over + knee / 2) * (over + knee / 2) / (2 * knee) * (1 - 1 / ratio);
+            if (tgt > g) g += (tgt - g) * aG; else g += (tgt - g) * (rFast * (1 - mem) + rSlow * mem);
+            mem += ((tgt > 1 ? std::min(1.0, tgt / 12) : 0.0) - mem) * aMem;
+            const double k = dbToGain(-g) * gain;
+            auto col = [](double x) { return std::tanh(x * 0.9) / 0.9; };
+            L[i] = (float)(L[i] * m.dry + col(L[i] * k) * m.wet); R[i] = (float)(R[i] * m.dry + col(R[i] * k) * m.wet);
+        }
+    }
+};
+
+// --- Bus compressor (VCA): stereo-linked, feed-forward, stepped ratio / attack / release with an automatic release that
+// follows the programme, a side-chain high-pass so the bass does not pump the mix, and a parallel Mix.
+class BusComp : public Effect {
+    double thr = -16, ratio = 4, att = 0.01, rel = 0.3, gain = 1, g = 0, slow = 0; bool autoRel = true; int hpfHz = 0; WetDry m; Biquad2 hp;
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); hp.setType(FilterType::Highpass); }
+    void set(const FxSlot& f) override {
+        thr = f.num("thr", -16); ratio = optNum(f, "ratio", "4"); att = optNum(f, "att", "10 ms") / 1000;
+        const std::string r = f.str("rel", "auto"); autoRel = r == "auto"; rel = autoRel ? 0.3 : juce::String(r).getDoubleValue();
+        const int h = (int)optNum(f, "hpf", "off"); if (h != hpfHz) { hpfHz = h; if (h > 0) hp.set(sr, h, 0.707, 0); }
+        gain = dbToGain(f.num("gain", 0)); m.mix(f.num("mix", 1));
+    }
+    void process(float* L, float* R, int n) override {
+        const double aA = 1 - std::exp(-1 / (std::max(1e-5, att) * sr)), aR = 1 - std::exp(-1 / (rel * sr));
+        const double aFast = 1 - std::exp(-1 / (0.1 * sr)), aSlow = 1 - std::exp(-1 / (1.2 * sr)), knee = 4;
+        for (int i = 0; i < n; i++) {
+            float sl = L[i], sr2 = R[i]; if (hpfHz > 0) hp.tick(sl, sr2);
+            const double lv = 20 * std::log10(std::max(std::abs(sl), std::abs(sr2)) + 1e-9), over = lv - thr;
+            const double tgt = over <= -knee / 2 ? 0 : over >= knee / 2 ? over * (1 - 1 / ratio) : (over + knee / 2) * (over + knee / 2) / (2 * knee) * (1 - 1 / ratio);
+            if (tgt > g) g += (tgt - g) * aA;
+            else if (autoRel) { slow += (g - slow) * aSlow; const double fastPart = g - slow; g += (tgt - g) * (fastPart > 1 ? aFast : aSlow); }   // transients let go quickly, sustained reduction slowly
+            else g += (tgt - g) * aR;
+            const double k = dbToGain(-g) * gain;
+            L[i] = (float)(L[i] * m.dry + L[i] * k * m.wet); R[i] = (float)(R[i] * m.dry + R[i] * k * m.wet);
+        }
+    }
+};
+
+// --- FET compressor: a fixed threshold that the Input knob drives into, very fast attack (tens of microseconds), stepped
+// ratios and an "all" setting (every ratio at once: a harder knee, a bit of overshoot and more colour).
+class FetComp : public Effect {
+    double in = 10, outG = 0.5, att = 0.0001, rel = 0.25, ratio = 4, g = 0; bool all = false; WetDry m;
+public:
+    void set(const FxSlot& f) override {
+        in = dbToGain(f.num("in", 20)); outG = dbToGain(f.num("out", -6)); att = f.num("att", 0.1) / 1000; rel = f.num("rel", 250) / 1000;
+        const std::string r = f.str("ratio", "4"); all = r == "all"; ratio = all ? 30 : juce::String(r).getDoubleValue(); m.mix(f.num("mix", 1));
+    }
+    void process(float* L, float* R, int n) override {
+        const double aA = 1 - std::exp(-1 / (att * sr)), aR = 1 - std::exp(-1 / (rel * sr)), thr = -20, knee = all ? 2 : 6;
+        const double bias = all ? 0.12 : 0.04;
+        auto col = [bias](double x) { return std::tanh(x + bias) - std::tanh(bias); };
+        for (int i = 0; i < n; i++) {
+            const double l = L[i] * in, r = R[i] * in, lv = 20 * std::log10(std::max(std::abs(l), std::abs(r)) + 1e-9), over = lv - thr;
+            double tgt = over <= -knee / 2 ? 0 : over >= knee / 2 ? over * (1 - 1 / ratio) : (over + knee / 2) * (over + knee / 2) / (2 * knee) * (1 - 1 / ratio);
+            if (all) tgt *= 1.08;   // a little overshoot
+            g += (tgt - g) * (tgt > g ? aA : aR);
+            const double k = dbToGain(-g);
+            L[i] = (float)(L[i] * m.dry + col(l * k) * outG * m.wet); R[i] = (float)(R[i] * m.dry + col(r * k) * outG * m.wet);
+        }
+    }
+};
+
+// --- Spring reverb: each spring is a delay loop through a chain of first-order allpass filters. The chain delays low
+// frequencies more than high ones (dispersion), which turns a click into the falling "boing" chirp of a spring tank;
+// Drip sets how strong that is. Two or three springs of different lengths, spread left and right.
+class SpringReverb : public Effect {
+    static constexpr int MAXAP = 48;
+    struct Spring { DelayLine d; double x1[MAXAP]{}, y1[MAXAP]{}; double lp = 0, fb = 0.5, len = 0; };
+    Spring sp[3]; int nsp = 3, nap = 32; double a = -0.6, lpK = 0.5, width = 0.8; WetDry m; Biquad hpIn;
+public:
+    void prepare(double s, int b) override {
+        Effect::prepare(s, b); static const double ms[] = { 37.1, 41.3, 47.9 };
+        for (int k = 0; k < 3; k++) { sp[k].d.init((size_t)(s * 0.06)); sp[k].len = s * ms[k] / 1000; }
+        hpIn.type = FilterType::Highpass; hpIn.set(s, 120, 0.707, 0);
+    }
+    void set(const FxSlot& f) override {
+        const double decay = f.num("decay", 2.5), drip = f.num("drip", 0.5);
+        nsp = (int)optNum(f, "springs", "3") == 2 ? 2 : 3; nap = 24 + (int)(drip * 24); a = -0.45 - drip * 0.3;
+        lpK = 1 - std::exp(-2 * PI * f.num("tone", 4500) / sr); width = f.num("width", 0.8); m.mix(f.num("mix", 0.3));
+        for (auto& s : sp) s.fb = std::pow(10.0, -3 * (s.len / sr) / decay);
+    }
+    void process(float* L, float* R, int n) override {
+        for (int i = 0; i < n; i++) {
+            const double x = hpIn.tick(0.5 * (L[i] + R[i])); double o[3] = { 0, 0, 0 };
+            for (int k = 0; k < nsp; k++) {
+                auto& s = sp[k]; double v = s.d.read(s.len);
+                for (int j = 0; j < nap; j++) { const double y = a * v + s.x1[j] - a * s.y1[j]; s.x1[j] = v; s.y1[j] = std::abs(y) < 1e-30 ? 0 : y; v = y; }
+                s.lp += (v - s.lp) * lpK; o[k] = s.lp; s.d.push((float)(x + s.lp * s.fb));
+            }
+            const double wl = o[0] + (nsp > 2 ? 0.5 * o[2] : 0), wr = o[1] + (nsp > 2 ? 0.5 * o[2] : 0), mid = 0.5 * (wl + wr);
+            const double el = (mid + (wl - mid) * width) * 0.6, er = (mid + (wr - mid) * width) * 0.6;
+            L[i] = (float)(L[i] * m.dry + el * m.wet); R[i] = (float)(R[i] * m.dry + er * m.wet);
+        }
+    }
+};
+
+// --- Plate reverb: the plate-reverb topology Jon Dattorro published in 1997 (input diffusers, a two-branch tank with
+// modulated allpasses, damping and cross-feedback, and the paper's output taps), scaled from its 29761 Hz design rate.
+class PlateReverb : public Effect {
+    struct AP { DelayLine d; double len = 1, g = 0.5; double tick(double x, double modOff = 0) { const double y = d.read(len + modOff); const double v = x - g * y; d.push((float)v); return y + g * v; } double tap(double t) const { return d.read(t); } };
+    struct DL { DelayLine d; double len = 1; double tap(double t) const { return d.read(t); } };
+    AP in1, in2, in3, in4, mod1, mod2, ap1, ap2; DL pre, d1, d2, d3, d4; double bw = 0.6, damp = 0.3, decay = 0.6, preS = 1, size = 1, modD = 0, lpIn = 0, lp1 = 0, lp2 = 0, fbL = 0, fbR = 0, ph = 0, r = 1; WetDry m;
+    double S(double samples) const { return samples * r * size; }
+public:
+    void prepare(double s, int b) override {
+        Effect::prepare(s, b); r = s / 29761.0; const double mx = r * 1.5;
+        for (auto* a : { &in1, &in2, &in3, &in4, &mod1, &mod2, &ap1, &ap2 }) a->d.init((size_t)(4000 * mx));
+        pre.d.init((size_t)(s * 0.12)); for (auto* d : { &d1, &d2, &d3, &d4 }) d->d.init((size_t)(6800 * mx));
+    }
+    void set(const FxSlot& f) override {
+        size = f.num("size", 1); decay = f.num("decay", 0.6); preS = std::max(1.0, f.num("pre", 10) * sr / 1000); modD = f.num("mod", 0.4) * 16 * r;
+        damp = std::exp(-2 * PI * f.num("damp", 7000) / sr); bw = 1 - std::exp(-2 * PI * f.num("bw", 12000) / sr); m.mix(f.num("mix", 0.25));
+        in1.len = S(142); in2.len = S(107); in3.len = S(379); in4.len = S(277); in1.g = in2.g = 0.75; in3.g = in4.g = 0.625;
+        mod1.len = S(672); mod2.len = S(908); mod1.g = mod2.g = -0.7; ap1.len = S(1800); ap2.len = S(2656); ap1.g = ap2.g = 0.5;
+        d1.len = S(4453); d2.len = S(3720); d3.len = S(4217); d4.len = S(3163);
+    }
+    void process(float* L, float* R, int n) override {
+        const double w = 2 * PI * 1.0 / sr;
+        for (int i = 0; i < n; i++) {
+            pre.d.push(0.5f * (L[i] + R[i])); double x = pre.tap(preS);
+            lpIn += (x - lpIn) * bw; x = in4.tick(in3.tick(in2.tick(in1.tick(lpIn))));
+            ph += w; if (ph > 2 * PI) ph -= 2 * PI; const double mo = modD * std::sin(ph), mo2 = modD * std::sin(ph + 1.7);
+            // left branch
+            double a = mod1.tick(x + fbR * decay, mo); d1.d.push((float)a); a = d1.tap(d1.len);
+            lp1 = a * (1 - damp) + lp1 * damp; a = ap1.tick(lp1 * decay); d2.d.push((float)a); const double outL = d2.tap(d2.len);
+            // right branch
+            double b = mod2.tick(x + fbL * decay, mo2); d3.d.push((float)b); b = d3.tap(d3.len);
+            lp2 = b * (1 - damp) + lp2 * damp; b = ap2.tick(lp2 * decay); d4.d.push((float)b); const double outR = d4.tap(d4.len);
+            fbL = outL; fbR = outR;
+            const double yl = 0.6 * (d3.tap(S(266)) + d3.tap(S(2974)) - ap2.tap(S(1913)) + d4.tap(S(1996)) - d1.tap(S(1990)) - ap1.tap(S(187)) - d2.tap(S(1066)));
+            const double yr = 0.6 * (d1.tap(S(353)) + d1.tap(S(3627)) - ap1.tap(S(1228)) + d2.tap(S(2673)) - d3.tap(S(2111)) - ap2.tap(S(335)) - d4.tap(S(121)));
+            L[i] = (float)(L[i] * m.dry + yl * m.wet); R[i] = (float)(R[i] * m.dry + yr * m.wet);
+        }
+    }
+};
+
+// --- Passive EQ: low boost and low cut at once give the classic deep bump with a dip just above it; a high bell (sharp to
+// broad) and a high cut; through a transformer-style stage with a little low-frequency colour.
+class PassiveEq : public Effect {
+    Biquad2 lb, la, hb, ha; double drive = 0.3, out = 1; bool lbOn = false, laOn = false, hbOn = false, haOn = false;
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); lb.setType(FilterType::Lowshelf); la.setType(FilterType::Lowshelf); hb.setType(FilterType::Peaking); ha.setType(FilterType::Highshelf); }
+    void set(const FxSlot& f) override {
+        const double lf = optNum(f, "lf", "60"), hf = optNum(f, "hf", "8k") * 1000, af = optNum(f, "af", "10k") * 1000;
+        const double lbg = f.num("lboost", 0), lag = f.num("latten", 0), hbg = f.num("hboost", 0), hag = f.num("hatten", 0);
+        lbOn = lbg > 0.01; laOn = lag > 0.01; hbOn = hbg > 0.01; haOn = hag > 0.01;
+        lb.set(sr, lf, 0.7, lbg); la.set(sr, lf * 2.2, 0.7, -lag); hb.set(sr, std::min(hf, sr * 0.45), 0.4 + (1 - f.num("bw", 0.5)) * 2.6, hbg); ha.set(sr, std::min(af, sr * 0.45), 0.7, -hag);
+        drive = f.num("color", 0.3); out = dbToGain(f.num("out", 0));
+    }
+    void process(float* L, float* R, int n) override {
+        const double k = 0.5 + drive * 1.5;   // tanh(x k) / k: unity for quiet signals, rounding off the loud ones
+        for (int i = 0; i < n; i++) {
+            float l = L[i], r = R[i]; if (lbOn) lb.tick(l, r); if (laOn) la.tick(l, r); if (hbOn) hb.tick(l, r); if (haOn) ha.tick(l, r);
+            if (drive > 0.001) { l = (float)(std::tanh(l * k) / k); r = (float)(std::tanh(r * k) / k); }
+            L[i] = (float)(l * out); R[i] = (float)(r * out);
+        }
+    }
+};
+
 std::unique_ptr<Effect> makeEffect(const std::string& t) {
+    if (t == "tape") return std::make_unique<TapeMachine>();
+    if (t == "opto") return std::make_unique<OptoComp>();
+    if (t == "vca") return std::make_unique<BusComp>();
+    if (t == "fet") return std::make_unique<FetComp>();
+    if (t == "spring") return std::make_unique<SpringReverb>();
+    if (t == "plate") return std::make_unique<PlateReverb>();
+    if (t == "passeq") return std::make_unique<PassiveEq>();
     if (t == "eq") return std::make_unique<Eq>();
     if (t == "filter") return std::make_unique<Filter>();
     if (t == "comp") return std::make_unique<Comp>();

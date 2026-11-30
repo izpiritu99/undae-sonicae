@@ -194,6 +194,36 @@ int main(int argc, char** argv) {
           const double drop = win(0.3, 0.4) - win(1.3, 1.4);   // 2 s RT60 -> 30 dB per second
           bool fin = true; for (float v : L) fin &= std::isfinite(v);
           check(fin && drop > 22 && drop < 38, "Vault reverb: 2 s decay falls " + std::to_string(drop) + " dB in one second (30 expected)"); }
+        // analog emulations: each does what its name says
+        {
+            auto tp = ui::newFx("tape"); tp.p.set("drive", 18.0); tp.p.set("wow", 0.0); tp.p.set("flutter", 0.0); tp.p.set("hiss", 0.0);
+            auto ty = runFx(tp, sine(200, 0.4)); const double h3 = tone(ty, 600) / std::max(1e-9, tone(ty, 200));
+            auto slow = tp, fast = tp; slow.p.set("speed", juce::String("7.5 ips")); fast.p.set("speed", juce::String("30 ips")); slow.p.set("drive", 0.0); fast.p.set("drive", 0.0);
+            const double hfLoss = lvl(runFx(fast, sine(14000, 0.05))) - lvl(runFx(slow, sine(14000, 0.05)));
+            bool fin = true; for (float v : ty) fin &= std::isfinite(v);
+            check(fin && h3 > 0.01 && hfLoss > 6, "tape machine: 3rd harmonic at " + std::to_string(20 * std::log10(h3)) + " dB when driven; 14 kHz is " + std::to_string(hfLoss) + " dB lower at 7.5 ips than at 30 ips");
+            auto op = ui::newFx("opto"); op.p.set("red", 80.0); op.p.set("gain", 0.0);
+            const double opLoud = lvl(runFx(op, sine(1000, 0.7))) - lvl(sine(1000, 0.7)), opQuiet = lvl(runFx(op, sine(1000, 0.003))) - lvl(sine(1000, 0.003));
+            check(opLoud < -6 && std::abs(opQuiet) < 0.6, "opto compressor: a loud tone is held down " + std::to_string(-opLoud) + " dB, a quiet one changes " + std::to_string(opQuiet) + " dB");
+            auto vc = ui::newFx("vca"); vc.p.set("thr", -20.0); vc.p.set("ratio", juce::String("4")); vc.p.set("rel", juce::String("0.1 s"));
+            const double vcRed = lvl(sine(1000, 0.5)) - lvl(runFx(vc, sine(1000, 0.5)));   // peak -6 dBFS: 14 dB over, 4:1 -> 10.5 dB down
+            check(vcRed > 8.5 && vcRed < 12.5, "bus compressor: 14 dB over the threshold at 4:1 comes down " + std::to_string(vcRed) + " dB (10.5 expected)");
+            auto fe = ui::newFx("fet"); fe.p.set("ratio", juce::String("all")); auto fy = runFx(fe, sine(300, 0.5)); bool ff = true; for (float v : fy) ff &= std::isfinite(v) && std::abs(v) < 2;
+            const double feRed = lvl(sine(300, 0.5)) + 20 - lvl(fy);   // input +20 dB, output -6 dB: well below +14 dB of gain
+            check(ff && feRed > 8, "FET compressor (all buttons): stays bounded and takes " + std::to_string(feRed) + " dB off a driven tone");
+            auto impulse = [&](const us::FxSlot& f, double secs) { auto e = us::makeEffect(f.type); e->prepare(sr, 512); e->set(f); std::vector<float> L((size_t)(secs * sr), 0.f), R(L.size(), 0.f); L[0] = R[0] = 1;
+                for (size_t o = 0; o < L.size(); o += 512) e->process(L.data() + o, R.data() + o, (int)std::min<size_t>(512, L.size() - o)); return std::make_pair(L, R); };
+            auto win = [&](const std::vector<float>& L, const std::vector<float>& R, double a, double b) { double s = 0; for (size_t i = (size_t)(a * sr); i < (size_t)(b * sr) && i < L.size(); i++) s += (double)L[i] * L[i] + (double)R[i] * R[i]; return 10 * std::log10(s + 1e-30); };
+            auto sp = ui::newFx("spring"); sp.p.set("mix", 1.0); auto [sL, sR] = impulse(sp, 3);
+            auto pl = ui::newFx("plate"); pl.p.set("mix", 1.0); pl.p.set("pre", 0.0); auto [pL, pR] = impulse(pl, 3);
+            double corr = 0, eL = 0, eR = 0; for (size_t i = (size_t)(0.1 * sr); i < (size_t)(0.6 * sr); i++) { corr += (double)pL[i] * pR[i]; eL += (double)pL[i] * pL[i]; eR += (double)pR[i] * pR[i]; } corr /= std::sqrt(eL * eR + 1e-30);
+            bool rf = true; for (auto* v : { &sL, &sR, &pL, &pR }) for (float x : *v) rf &= std::isfinite(x);
+            const double sDrop = win(sL, sR, 0.1, 0.3) - win(sL, sR, 1.5, 1.7), pDrop = win(pL, pR, 0.1, 0.3) - win(pL, pR, 1.5, 1.7);
+            check(rf && sDrop > 10 && win(sL, sR, 0.1, 0.3) > -40 && pDrop > 6 && std::abs(corr) < 0.6, "spring and plate reverbs: rings and decays (spring " + std::to_string(sDrop) + " dB, plate " + std::to_string(pDrop) + " dB over 1.4 s), plate sides decorrelated (" + std::to_string(corr) + ")");
+            auto pq = ui::newFx("passeq"); pq.p.set("lboost", 10.0); pq.p.set("hboost", 8.0); pq.p.set("color", 0.0);
+            const double lo = lvl(runFx(pq, sine(40, 0.1))) - lvl(sine(40, 0.1)), hi = lvl(runFx(pq, sine(8000, 0.1))) - lvl(sine(8000, 0.1)), mid = lvl(runFx(pq, sine(1000, 0.1))) - lvl(sine(1000, 0.1));
+            check(lo > 6 && hi > 5 && std::abs(mid) < 1.5, "passive EQ: low boost lifts 40 Hz " + std::to_string(lo) + " dB, high boost 8 kHz " + std::to_string(hi) + " dB, 1 kHz " + std::to_string(mid) + " dB");
+        }
         // every mode at its extremes stays finite and bounded on a loud chord
         std::vector<float> loud((size_t)N); for (int i = 0; i < N; i++) loud[(size_t)i] = (float)(0.9 * (std::sin(2 * 3.14159265358979 * 110 * i / sr) * 0.5 + std::sin(2 * 3.14159265358979 * 3300 * i / sr) * 0.5));
         float worst = 0; bool ok = true; std::string worstMode, peaks;
