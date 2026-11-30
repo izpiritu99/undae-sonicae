@@ -18,6 +18,7 @@
 #include "InstView.h"
 #include "LabView.h"
 #include "LibView.h"
+#include "ModView.h"
 #include "RackView.h"
 #include "SettingsView.h"
 #include "RollView.h"
@@ -47,7 +48,7 @@ namespace ui {
 struct ViewDef { const char* id; const char* label; const char* icon; };
 inline const std::vector<ViewDef>& views() {
     static const std::vector<ViewDef> v = { { "rack", "Rack", "rack" }, { "roll", "Piano Roll", "roll" }, { "song", "Song", "song" }, { "mixer", "Mixer", "mixer" }, { "inst", "Instrument", "inst" },
-        { "design", "Sound Design", "design" }, { "lab", "Audio Lab", "lab" }, { "lib", "Library", "lib" }, { "set", "Settings", "set" } };
+        { "design", "Sound Design", "design" }, { "lab", "Audio Lab", "lab" }, { "lib", "Library", "lib" }, { "set", "Settings", "set" }, { "mod", "Modulation", "mod" } };
     return v;
 }
 
@@ -788,6 +789,7 @@ private:
         if (v == "design") return std::make_unique<DesignView>(doc);
         if (v == "lab") return std::make_unique<LabView>(doc);
         if (v == "lib") return std::make_unique<LibView>(doc);
+        if (v == "mod") return std::make_unique<ModView>(doc);
         if (v == "set") return std::make_unique<SettingsView>(doc, ctx);
         return {};
     }
@@ -811,6 +813,15 @@ private:
         m.sep(); m.head("Automation");
         m.item(lane ? "Show its automation lane" : "Create automation lane", [this, target, v] { if (!doc.lane(target)) { us::AutoLane l; l.id = us::newId(); l.target = target; l.pts.push_back({ 0, v }); doc.p.autos.push_back(l); doc.commit(); } gotoView("song", {}); });
         m.item("Start the song at this value", [this, target, v] { if (auto* l = doc.lane(target)) { l->pts.erase(std::remove_if(l->pts.begin(), l->pts.end(), [](auto& p) { return p.t <= 0; }), l->pts.end()); l->pts.insert(l->pts.begin(), { 0, v }); doc.commit(); } }, lane != nullptr);
+        m.head("Modulation");   // universal modulation: any modulator can move this control
+        { Menu mm; auto tg = doc.target(target);
+          auto addTo = [this, target, tg](us::Modulator& md) { for (auto& t : md.targets) if (t.target == target) return; md.targets.push_back({ target, md.kind == "env" ? 0.5 : 0.3, tg ? tg->min : 0, tg ? tg->max : 1 }); };
+          for (auto& md : doc.p.mods) { bool has = false; for (auto& t : md.targets) has |= t.target == target; const auto mid = md.id;
+              mm.item(juce::String(md.name), [this, mid, addTo] { for (auto& x : doc.p.mods) if (x.id == mid) addTo(x); doc.commit(); gotoView("mod", {}); }, !has, has); }
+          if (!doc.p.mods.empty()) mm.sep();
+          mm.item("New LFO", [this, addTo] { auto md = ModView::newMod(doc, "lfo"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
+          mm.item("New envelope follower", [this, addTo] { auto md = ModView::newMod(doc, "env"); addTo(md); doc.p.mods.push_back(md); doc.commit(); gotoView("mod", {}); });
+          m.sub(u8("Modulate with…"), mm); }
         m.head("Remote control");
         m.item(u8("Link to MIDI controller…"), [this, target] { learning = target; toast(u8("Move a knob or fader on your MIDI controller… (Esc cancels)")); });
         for (auto& l : doc.p.links) if (l.target == target) m.item("Remove link (CC " + juce::String(l.cc) + ", channel " + juce::String(l.ch + 1) + ")", [this, target] { doc.p.links.erase(std::remove_if(doc.p.links.begin(), doc.p.links.end(), [&](auto& x) { return x.target == target; }), doc.p.links.end()); doc.commit(); toast("Controller link removed"); });

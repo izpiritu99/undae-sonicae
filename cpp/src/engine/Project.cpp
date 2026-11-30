@@ -132,6 +132,12 @@ Project parseProject(const juce::var& root) {
     if (auto* arr = P.getProperty("arrs", juce::var()).getArray()) for (auto& a : *arr) pr.arrs.push_back({ str(a, "id", newId()), str(a, "name", "Arrangement"), a.getProperty("song", juce::var()) });
     pr.arrCur = str(P, "arrCur", "");
     if (auto* arr = P.getProperty("links", juce::var()).getArray()) for (auto& l : *arr) pr.links.push_back({ str(l, "id", newId()), str(l, "target", ""), (int)num(l, "ch", 0), (int)num(l, "cc", 0) });
+    if (auto* arr = P.getProperty("mods", juce::var()).getArray()) for (auto& m : *arr) {
+        Modulator md; md.id = str(m, "id", newId()); md.name = str(m, "name", "LFO"); md.kind = str(m, "kind", "lfo"); md.shape = str(m, "shape", "sine"); md.sync = str(m, "sync", "1/4");
+        md.src = str(m, "src", ""); md.rate = num(m, "rate", 1); md.phase = num(m, "phase", 0); md.rel = num(m, "rel", 0.2); md.on = flag(m, "on", true);
+        if (auto* ts = m.getProperty("targets", juce::var()).getArray()) for (auto& t : *ts) md.targets.push_back({ str(t, "target", ""), num(t, "amt", 0.3), num(t, "lo", 0), num(t, "hi", 1) });
+        pr.mods.push_back(std::move(md));
+    }
     pr.rackGroup = str(P, "rackGroup", "");
     if (auto* arr = root.getProperty("samples", juce::var()).getArray())
         for (auto& s : *arr) {
@@ -312,6 +318,12 @@ juce::var projectToVar(const Project& p) {
     if (!p.arrs.empty()) { o->setProperty("arrs", arrs); o->setProperty("arrCur", S(p.arrCur)); }
     juce::Array<juce::var> links; for (auto& l : p.links) { juce::var v(new juce::DynamicObject()); auto* lo = v.getDynamicObject(); lo->setProperty("id", S(l.id)); lo->setProperty("target", S(l.target)); lo->setProperty("ch", l.ch); lo->setProperty("cc", l.cc); links.add(v); }
     o->setProperty("links", links);
+    juce::Array<juce::var> mods; for (auto& m : p.mods) { juce::var v(new juce::DynamicObject()); auto* mo = v.getDynamicObject();
+        mo->setProperty("id", S(m.id)); mo->setProperty("name", S(m.name)); mo->setProperty("kind", S(m.kind)); mo->setProperty("shape", S(m.shape)); mo->setProperty("sync", S(m.sync));
+        mo->setProperty("src", S(m.src)); mo->setProperty("rate", m.rate); mo->setProperty("phase", m.phase); mo->setProperty("rel", m.rel); mo->setProperty("on", m.on);
+        juce::Array<juce::var> ts; for (auto& t : m.targets) { juce::var tv(new juce::DynamicObject()); auto* to = tv.getDynamicObject(); to->setProperty("target", S(t.target)); to->setProperty("amt", t.amt); to->setProperty("lo", t.lo); to->setProperty("hi", t.hi); ts.add(tv); }
+        mo->setProperty("targets", ts); mods.add(v); }
+    if (mods.isEmpty()) o->removeProperty("mods"); else o->setProperty("mods", mods);
     if (!p.rackGroup.empty()) o->setProperty("rackGroup", S(p.rackGroup)); else o->removeProperty("rackGroup");
     return P;
 }

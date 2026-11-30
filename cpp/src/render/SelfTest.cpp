@@ -45,6 +45,22 @@ int main(int argc, char** argv) {
     check(std::abs(doc.bus(drums->id)->vol - before) < 1e-9, "undo restores the bus level");
     check(run(eng, 60) > 0.05f, "and the sound comes back");
 
+    {   // universal modulation: a square LFO on the master level makes a steady test tone jump between two levels;
+        // with the modulator off the tone is steady. Saved and reloaded, the modulator comes back.
+        auto* mst = doc.bus("master"); const auto fxBefore = mst->fx; const double volBefore = mst->vol;
+        auto tt = ui::newFx("testtone"); tt.p.set("level", -12.0); mst->fx.insert(mst->fx.begin(), tt); mst->vol = 0.6;
+        us::Modulator md; md.id = us::newId(); md.name = "Test LFO"; md.shape = "square"; md.sync = "free"; md.rate = 4; md.targets.push_back({ "bus:master:vol", 0.6, 0.0, 1.25 });   // 0.6 +- 0.375: 0.225 / 0.975, 12.7 dB apart
+        doc.p.mods.push_back(md); doc.commit(); eng.stop(); run(eng, 10);
+        auto spread = [&](int blocks) { float lo = 1e9f, hi = 0; std::vector<float> L(512), R(512); for (int b = 0; b < blocks; b++) { eng.process(L.data(), R.data(), 512); float pk = 0; for (float v : L) pk = std::max(pk, std::abs(v)); if (b > 4) { lo = std::min(lo, pk); hi = std::max(hi, pk); } } return 20 * std::log10((hi + 1e-9f) / (lo + 1e-9f)); };
+        const double withMod = spread(200);
+        doc.p.mods.back().on = false; doc.commit(); run(eng, 10); const double without = spread(100);
+        const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("undae-selftest-mods.undae.json"); doc.p.mods.back().on = true;
+        us::saveProject(doc.p, file); const auto back = us::loadProject(file); file.deleteFile();
+        const bool kept = back.mods.size() == doc.p.mods.size() && !back.mods.empty() && back.mods.back().targets.size() == 1 && back.mods.back().shape == "square" && back.mods.back().targets[0].target == "bus:master:vol";
+        doc.p.mods.clear(); mst = doc.bus("master"); mst->fx = fxBefore; mst->vol = volBefore; doc.commit(); run(eng, 10);
+        check(withMod > 11 && withMod < 14.5 && without < 0.5 && kept, "universal modulation: a square LFO (60 %) on the master level swings a steady tone " + std::to_string(withMod) + " dB (12.7 expected; off: " + std::to_string(without) + " dB); modulators survive save and reload");
+    }
+
     {   // the metronome: heard normally; while an audio take runs it follows "While recording audio" (a microphone would
         // pick it up from the speakers). The song is silenced (buses at zero) so only the click is measured.
         std::vector<double> vols; for (auto& b : doc.p.buses) { vols.push_back(b.vol); if (b.kind != "master") b.vol = 0; }

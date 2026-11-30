@@ -72,13 +72,18 @@ struct AutoPt { double t = 0, v = 0; };
 struct AutoLane { std::string id, target; std::vector<AutoPt> pts; };
 struct Marker { std::string id, name; double t = 0; };   // bars
 struct Link { std::string id, target; int ch = 0, cc = 0; };   // a MIDI controller linked to an automation target
+// Universal modulation: an LFO (sine, triangle, saw, square, random) or an envelope follower (a bus's level) moving any
+// number of targets (the same ids automation and MIDI links use), each by its own depth (-1..1, a share of the range).
+// lo / hi: the target's range, kept here so the engine needs no UI specs.
+struct ModTarget { std::string target; double amt = 0.3, lo = 0, hi = 1; };
+struct Modulator { std::string id, name, kind = "lfo", shape = "sine", sync = "1/4", src; double rate = 1, phase = 0, rel = 0.2; bool on = true; std::vector<ModTarget> targets; };
 
 struct Project {
     std::string name = "Untitled";
     double bpm = 120, swing = 0, masterPitch = 0; int keyRoot = 0; std::string keyScale = "chromatic"; int swingDiv = 16, sigN = 4, sigD = 4;
     std::vector<Channel> channels; std::vector<Pattern> patterns; std::vector<Bus> buses;
     int tracks = 6; std::vector<Clip> clips; std::vector<AudioClip> audio; std::vector<AutoLane> autos; std::vector<Marker> markers;
-    std::vector<Link> links; std::string rackGroup;
+    std::vector<Link> links; std::vector<Modulator> mods; std::string rackGroup;
     struct Arr { std::string id, name; juce::var song; };   // arrangements: the current one is the song above, the others keep their song as JSON
     std::vector<Arr> arrs; std::string arrCur;   // rack filter: "" all, "-" unsorted, or a group name
     // samples carried inside the file (id -> encoded audio file bytes, and their names); shared by every snapshot

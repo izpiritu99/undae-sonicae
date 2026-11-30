@@ -287,6 +287,64 @@ struct Engine::Graph {
         }
     }
 
+    // universal modulation: each block, every modulator's value offsets its targets from their base (the project value,
+    // or the automation lane's value while the song rolls), within each target's range
+    struct ModState { double ph = 0, held = 0, env = 0; Rng rng{ 0x5EED }; };
+    std::map<std::string, ModState> modSt;
+    static double syncBeats(const std::string& s) {
+        static const std::pair<const char*, double> tb[] = { { "4 bars", 16 }, { "2 bars", 8 }, { "1 bar", 4 }, { "1/2", 2 }, { "1/4", 1 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/4 triplet", 2.0 / 3 }, { "1/8 triplet", 1.0 / 3 } };
+        for (auto& [k, v] : tb) if (s == k) return v;
+        return 1;
+    }
+    double laneAt(const std::string& target, double tick) const {   // NaN when the target has no lane
+        for (auto& l : P->autos) if (l.target == target && !l.pts.empty()) {
+            if (tick <= l.pts[0].t) return l.pts[0].v;
+            for (size_t i = 1; i < l.pts.size(); i++) if (tick < l.pts[i].t) { const auto& a = l.pts[i - 1]; const auto& b = l.pts[i]; return a.v + (b.v - a.v) * (tick - a.t) / (b.t - a.t ? b.t - a.t : 1); }
+            return l.pts.back().v;
+        }
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    void applyMods(int n, double t) {
+        if (P->mods.empty()) return;
+        const double dt = n / sr, spt = P->secondsPerTick(), tick = rolling ? tickAt + (t - timeAt) / spt : -1, beatPos = rolling ? tick / PPQ : -1;
+        const double Ls = (double)P->songBars() * P->bar(); const double laneTick = rolling && Ls > 0 ? std::fmod(tick, Ls) : -1;
+        for (auto& M : P->mods) {
+            if (!M.on || M.targets.empty()) continue;
+            auto& S = modSt[M.id]; double v = 0; bool bipolar = true;
+            if (M.kind == "env") {   // envelope follower: the source bus's level (post-effects, pre-fader) of the last block
+                bipolar = false; float pk = 0; auto it = byBus.find(M.src);
+                if (it != byBus.end()) { auto& b = *it->second; for (int i = 0; i < n && i < (int)b.tapL.size(); i++) pk = std::max({ pk, std::abs(b.tapL[(size_t)i]), std::abs(b.tapR[(size_t)i]) }); }
+                const double a = 1 - std::exp(-dt / 0.01), r = 1 - std::exp(-dt / std::max(0.02, M.rel));
+                S.env += (pk - S.env) * (pk > S.env ? a : r); v = clampd(S.env * 2, 0, 1);
+            } else {
+                const double prev = S.ph;
+                if (M.sync != "free" && beatPos >= 0) S.ph = std::fmod(beatPos / syncBeats(M.sync) + M.phase, 1.0);   // locked to the song
+                else { const double hz = M.sync == "free" ? M.rate : P->bpm / 60 / syncBeats(M.sync); S.ph = std::fmod(S.ph + hz * dt, 1.0); }
+                const double p = std::fmod(S.ph + (M.sync == "free" ? M.phase : 0), 1.0);
+                if (M.shape == "triangle") v = 1 - 4 * std::abs(p - 0.5);
+                else if (M.shape == "saw") v = 2 * p - 1;
+                else if (M.shape == "square") v = p < 0.5 ? 1 : -1;
+                else if (M.shape == "random") { if (S.ph < prev) S.held = S.rng.bi(); v = S.held; }
+                else v = std::sin(2 * PI * p);
+            }
+            for (auto& T : M.targets) {
+                juce::StringArray parts; parts.addTokens(juce::String(T.target), ":", ""); if (parts.size() < 3) continue;
+                const std::string kind = parts[0].toStdString(), id = parts[1].toStdString(), key = parts[2].toStdString();
+                double base = laneTick >= 0 ? laneAt(T.target, laneTick) : std::numeric_limits<double>::quiet_NaN();
+                const double span = T.hi - T.lo, off = T.amt * v * span * (bipolar ? 0.5 : 1);
+                if (kind == "bus") { auto it = byBus.find(id); if (it == byBus.end()) continue; auto& b = *it->second; if (std::isnan(base)) base = key == "pan" ? b.b->pan : b.b->vol; (key == "pan" ? b.pan : b.vol) = clampd(base + off, T.lo, T.hi); }
+                else if (kind == "ch") { auto it = byChan.find(id); if (it == byChan.end()) continue; auto& s = *it->second; if (std::isnan(base)) base = key == "pan" ? s.c->pan : s.c->vol; (key == "pan" ? s.pan : s.vol) = clampd(base + off, T.lo, T.hi); }
+                else if (kind == "fx" && parts.size() > 3) {
+                    auto it = byBus.find(id); if (it == byBus.end()) continue; BusNode& b = *it->second; const juce::Identifier pk(parts[3]);
+                    for (size_t i = 0; i < b.slots.size(); i++) if (b.slots[i].id == key && b.slots[i].type != "plugin") {
+                        if (std::isnan(base)) { base = T.lo; for (auto& f : b.b->fx) if (f.id == key) base = f.num(parts[3].toRawUTF8(), T.lo); }
+                        b.slots[i].p.set(pk, clampd(base + off, T.lo, T.hi)); b.fx[i]->set(b.slots[i]);
+                    }
+                }
+            }
+        }
+    }
+
     // arpeggiators: the steps of every arpeggiated channel that fall in this block
     static double arpBeats(const std::string& r) {
         static const std::pair<const char*, double> tb[] = { { "1/32", 0.125 }, { "1/16", 0.25 }, { "1/16 triplet", 1.0 / 6 }, { "1/8", 0.5 }, { "1/8 triplet", 1.0 / 3 }, { "1/8 dotted", 0.75 }, { "1/4", 1 } };
@@ -322,7 +380,7 @@ struct Engine::Graph {
 
     // one block (n <= block) at engine time t into out
     void render(float* outL, float* outR, int n, double t) {
-        runArps(n, t);
+        runArps(n, t); applyMods(n, t);
         for (auto& b : buses) { std::fill_n(b->L.data(), n, 0.f); std::fill_n(b->R.data(), n, 0.f); }
         for (auto& sp : strips) {
             Strip& s = *sp;
