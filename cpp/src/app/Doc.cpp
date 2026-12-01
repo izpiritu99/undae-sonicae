@@ -194,13 +194,33 @@ const std::vector<FxSpec>& instSpecs() {
             { "#", "Operator 4", 0, 0, 0, false, {} }, { "mul4", "Multiple", 0, 15, 1, false, {} }, { "dt4", "Detune", -3, 3, 0, false, {} }, { "tl4", "Total level", 0, 127, 0, false, {} },
               { "ar4", "Attack rate", 0, 31, 31, false, {} }, { "d1r4", "Decay 1 rate", 0, 31, 8, false, {} }, { "d1l4", "Sustain level", 0, 15, 3, false, {} }, { "d2r4", "Decay 2 rate", 0, 31, 2, false, {} }, { "rr4", "Release rate", 0, 15, 7, false, {} },
             { "#", "Level", 0, 0, 0, false, {} }, { "vel", "Velocity", 0, 2, 0.4, false, {} }, { "gain", "Level", 0, 1.5, 0.7, false, {} } } },
+        withAmp({ "partials", "Partials", { { "#", "Source", 0, 0, 0, false, {} }, { "sample", "Analyse", 0, 0, 0, false, { "@samples" } }, { "count", "Partials", 1, 48, 48, false, {} },
+            { "speed", "Speed", 0.1, 4, 1, true, {} }, { "sus", "Sustain at", 0, 1, 0.3, false, {} },
+            { "#", "Bend the partials", 0, 0, 0, false, {} }, { "stretch", "Stretch", -1, 1, 0, false, {} }, { "shift", "Shift Hz", -500, 500, 0, false, {} }, { "oddeven", "Odd / even", -1, 1, 0, false, {} }, { "tilt", "Tilt dB/oct", -12, 12, 0, false, {} },
+            { "#", "Modulation and space", 0, 0, 0, false, {} }, { "fm", "FM", 0, 1, 0, false, {} }, { "fmratio", "FM ratio", 0.5, 8, 2, true, {} }, { "spread", "Spread", 0, 1, 0.7, false, {} }, { "orbit", "Orbit Hz", 0, 4, 0.2, false, {} } } },
+            ampParams(0.01, 0.5, 0.8, 0.5)),
+        withAmp({ "image", "Image synth", { { "#", "Picture A", 0, 0, 0, false, {} }, { "modeA", "Read as", 0, 0, 0, false, { "wavetable", "spectrum", "raw" } }, { "scanA", "Scan", 0, 1, 0, false, {} }, { "speedA", "Scan speed", 0, 4, 0.2, false, {} }, { "lvlA", "Level", 0, 1, 0.7, false, {} },
+            { "#", "Picture B", 0, 0, 0, false, {} }, { "modeB", "Read as", 0, 0, 0, false, { "spectrum", "wavetable", "raw" } }, { "scanB", "Scan", 0, 1, 0, false, {} }, { "speedB", "Scan speed", 0, 4, 0.1, false, {} }, { "lvlB", "Level", 0, 1, 0.4, false, {} }, { "pitchB", "Pitch", -24, 24, 0, false, {} },
+            { "#", "Wave C", 0, 0, 0, false, {} }, { "waveC", "Wave", 0, 0, 0, false, { "sine", "saw", "square", "noise" } }, { "pitchC", "Pitch", -24, 24, -12, false, {} }, { "lvlC", "Level", 0, 1, 0.2, false, {} }, { "fm", "FM into A and B", 0, 1, 0, false, {} },
+            { "#", "Mangle", 0, 0, 0, false, {} }, { "ring", "A x B ring", 0, 1, 0, false, {} }, { "drive", "Drive", 0, 1, 0.3, false, {} }, { "crush", "Crush", 0, 1, 0, false, {} },
+            { "cut", "Cutoff", 100, 18000, 9000, true, {} }, { "res", "Resonance", 0, 1, 0.2, false, {} }, { "fenv", "Envelope", -1, 1, 0.2, false, {} } } }),
     };
     return v;
+}
+// the Image synth's starting pictures (128 x 64, one byte per pixel, base64)
+std::string defaultImage(int which) {
+    juce::MemoryBlock mb(128 * 64); auto* d = (uint8_t*)mb.getData();
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) { const double u = x / 128.0, v = y / 64.0; double val;
+        if (which == 0) val = 0.5 + 0.5 * std::sin(juce::MathConstants<double>::twoPi * u * (1 + v * 7)) * std::cos(juce::MathConstants<double>::twoPi * v * 2);
+        else val = ((x / 8 + y / 4) % 3 == 0 ? 0.9 : 0.15) * (0.5 + 0.5 * std::sin(u * 13 + v * 5));
+        d[y * 128 + x] = (uint8_t)juce::jlimit(0, 255, (int)std::lround(val * 255)); }
+    return juce::Base64::toBase64(mb.getData(), mb.getSize()).toStdString();
 }
 const FxSpec* instSpec(const std::string& t) { for (auto& s : instSpecs()) if (t == s.type) return &s; return nullptr; }
 us::FxSlot newInst(const std::string& type) {
     us::FxSlot f; f.id = us::newId(); f.type = type; f.on = true;
-    if (auto* s = instSpec(type)) for (auto& q : s->params) { if (q.k[0] == '#') continue; if (q.opts.empty()) f.p.set(q.k, q.def); else f.p.set(q.k, juce::String(q.opts[0])); }
+    if (auto* s = instSpec(type)) for (auto& q : s->params) { if (q.k[0] == '#') continue; if (q.opts.empty()) f.p.set(q.k, q.def); else f.p.set(q.k, juce::String(q.opts[0][0] == '@' ? "" : q.opts[0])); }
+    if (type == "image") { f.p.set("imgA", juce::String(defaultImage(0))); f.p.set("imgB", juce::String(defaultImage(1))); }
     return f;
 }
 

@@ -774,6 +774,18 @@ int main(int argc, char** argv) {
             check(finite(o.first) && fund > 0.2 && h2 < fund * 0.05 && h3 < fund * 0.05 && finite(o0.first) && rmsDb(o0.first, 0.1, 0.4) > -40 && rmsDb(o.first, 0.9, 1.0) < -50,
                   "FM chip: one operator is a 440 Hz sine (" + std::to_string(fund) + ", harmonics " + std::to_string(h2) + ", " + std::to_string(h3) + "); algorithm 0 sounds (" + std::to_string(rmsDb(o0.first, 0.1, 0.4)) + " dB); released after key off");
         }
+        {   // Partials: the sawtooth start has its harmonics at the note; a kit sound, once analysed, plays too
+            auto c = engCh("partials"); auto o = render(c, 69, 0.5); const double h1 = toneAt(o.first, 440, 0.1, 0.4) + toneAt(o.second, 440, 0.1, 0.4), h2 = toneAt(o.first, 880, 0.1, 0.4) + toneAt(o.second, 880, 0.1, 0.4);
+            auto kit = bank->kit(); us::Project pj; auto ck = engCh("partials"); ck.type = "engine"; ck.inst.p.set("sample", juce::String(kit.empty() ? "" : kit[0]->id)); pj.channels.push_back(ck); us::prepareEngineData(pj, *bank);
+            auto ok2 = render(ck, 60, 0.5);
+            check(finite(o.first) && h1 > 0.1 && h2 > h1 * 0.25 && h2 < h1 && finite(ok2.first) && rmsDb(ok2.first, 0.05, 0.3) > -60, "Partials: sawtooth start at 440 Hz (" + std::to_string(h1) + ", 2nd harmonic " + std::to_string(h2)
+                  + "); analysed kit sound " + std::to_string(rmsDb(ok2.first, 0.05, 0.3)) + " dB");
+        }
+        {   // Image synth: once its pictures are decoded, all three ways of reading them sound
+            us::Project pj; auto c = engCh("image"); pj.channels.push_back(c); us::prepareEngineData(pj, *bank); double lv[3]; bool fin = true; const char* M[3] = { "wavetable", "spectrum", "raw" };
+            for (int k = 0; k < 3; k++) { auto ck = c; ck.inst.p.set("modeA", juce::String(M[k])); ck.inst.p.set("lvlB", 0.0); ck.inst.p.set("lvlC", 0.0); auto o = render(ck, 57, 0.5); fin &= finite(o.first); lv[k] = rmsDb(o.first, 0.1, 0.4); }
+            check(fin && lv[0] > -45 && lv[1] > -45 && lv[2] > -45, "Image synth: wavetable " + std::to_string(lv[0]) + " dB, spectrum " + std::to_string(lv[1]) + " dB, raw " + std::to_string(lv[2]) + " dB");
+        }
         // INSTRUMENT CHECKS
     }
     std::cout << (fails ? "FAILED: " + std::to_string(fails) : std::string("all passed")) << "\n";

@@ -124,18 +124,68 @@ private:
         auto& G = cv.grid; G.minCol = 290; auto* c = ch(); const std::string id = c->id; auto* sp = instSpec(c->inst.type);
         if (!sp) { G.card("Instrument"); G.note("This instrument is not part of this version of Undae Sonicae."); return; }
         auto I = [this, id]() -> us::FxSlot& { for (auto& x : doc.p.channels) if (x.id == id) return x.inst; return doc.p.channels[0].inst; };
+        engineExtras(G, *c);   // pictures and such first
         bool open = false;
         for (auto& q : sp->params) {
             const std::string k = q.k;
-            if (k[0] == '#') { G.card(open ? juce::String(q.label) : juce::String(sp->name) + u8(" · ") + q.label); open = true; continue; }
+            if (k[0] == '#') { G.card(open || c->inst.type == "image" ? juce::String(q.label) : juce::String(sp->name) + u8(" · ") + q.label); open = true; continue; }
             if (!open) { G.card(sp->name); open = true; }
-            if (!q.opts.empty()) { std::vector<std::pair<juce::String, juce::String>> o; for (auto& x : q.opts) o.push_back({ juce::String(x), juce::String(x) });
-                G.pick(q.label, o, juce::String(c->inst.str(q.k, q.opts[0])), [this, I, k](const juce::String& v) { I().p.set(juce::Identifier(k), v); doc.commit(); }, 150); }
+            if (!q.opts.empty()) { std::vector<std::pair<juce::String, juce::String>> o;
+                if (q.opts[0] == "@samples") { o.push_back({ "", "(none: a sawtooth)" }); for (auto& sm : doc.bank.imported()) o.push_back({ juce::String(sm->id), u8("★ ") + juce::String(sm->name) }); for (auto& sm : doc.bank.kit()) o.push_back({ juce::String(sm->id), juce::String(sm->name) }); }
+                else for (auto& x : q.opts) o.push_back({ juce::String(x), juce::String(x) });
+                auto* pk = G.pick(q.label, o, juce::String(c->inst.str(q.k, q.opts[0][0] == '@' ? "" : q.opts[0])), [this, I, k](const juce::String& v) { I().p.set(juce::Identifier(k), v); doc.commit(); }, q.opts[0] == "@samples" ? 220 : 150);
+                if (q.opts[0] == "@samples") pk->previewWith([this](const juce::String& v) { if (v.isNotEmpty()) doc.eng.previewSample(v.toStdString()); }); }
             else G.knob(q.label, q.lo, q.hi, q.def, c->inst.num(q.k, q.def), live([I, k](double v) { I().p.set(juce::Identifier(k), v); }), done(), q.expo);
         }
-        engineExtras(G, *c);
     }
-    void engineExtras(CardGrid& G, const us::Channel& c) { (void)G; (void)c; }
+    // a 128 x 64 picture for the Image synth: draw on it (left button lighter, right button darker), drop an image file on
+    // it, or load / clear / invert / fill it with noise
+    struct ImagePad : juce::Component, juce::FileDragAndDropTarget, juce::SettableTooltipClient {
+        std::vector<uint8_t> px = std::vector<uint8_t>(128 * 64, 0); std::function<void(const std::string&)> onChange; bool down = false;
+        void setB64(const std::string& b) { juce::MemoryOutputStream mo; if (juce::Base64::convertFromBase64(mo, juce::String(b)) && mo.getDataSize() >= px.size()) std::memcpy(px.data(), mo.getData(), px.size()); repaint(); }
+        std::string b64() const { return juce::Base64::toBase64(px.data(), px.size()).toStdString(); }
+        void paint(juce::Graphics& g) override {
+            juce::Image im(juce::Image::RGB, 128, 64, false); for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) { const float v = px[(size_t)(y * 128 + x)] / 255.f; im.setPixelAt(x, y, BG.interpolatedWith(ACCENT, v).brighter(v * 0.4f)); }
+            g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality); g.drawImage(im, getLocalBounds().toFloat()); g.setColour(LINE); g.drawRect(getLocalBounds(), 1);
+        }
+        void brush(const juce::MouseEvent& e) {
+            const float cx = e.position.x / getWidth() * 128, cy = e.position.y / getHeight() * 64; const bool dark = e.mods.isRightButtonDown() || e.mods.isShiftDown();
+            for (int y = (int)cy - 3; y <= (int)cy + 3; y++) for (int x = (int)cx - 3; x <= (int)cx + 3; x++) { if (x < 0 || y < 0 || x >= 128 || y >= 64) continue; const float d = std::hypot(x - cx, y - cy); if (d > 3) continue;
+                auto& p = px[(size_t)(y * 128 + x)]; const int amt = (int)(60 * (1 - d / 3)); p = (uint8_t)juce::jlimit(0, 255, p + (dark ? -amt : amt)); }
+            repaint();
+        }
+        void mouseDown(const juce::MouseEvent& e) override { down = true; brush(e); }
+        void mouseDrag(const juce::MouseEvent& e) override { brush(e); }
+        void mouseUp(const juce::MouseEvent&) override { if (down && onChange) onChange(b64()); down = false; }
+        bool isInterestedInFileDrag(const juce::StringArray& f) override { return f.size() == 1 && juce::File(f[0]).hasFileExtension("png;jpg;jpeg;gif;bmp"); }
+        void filesDropped(const juce::StringArray& f, int, int) override { load(juce::File(f[0])); }
+        void load(const juce::File& file) {
+            auto im = juce::ImageFileFormat::loadFrom(file); if (!im.isValid()) { toast("Could not read that picture"); return; }
+            im = im.rescaled(128, 64, juce::Graphics::highResamplingQuality);
+            for (int y = 0; y < 64; y++) for (int x = 0; x < 128; x++) px[(size_t)(y * 128 + x)] = (uint8_t)juce::jlimit(0, 255, (int)(im.getPixelAt(x, y).getPerceivedBrightness() * 255));
+            repaint(); if (onChange) onChange(b64());
+        }
+    };
+    std::unique_ptr<juce::FileChooser> imgChooser;
+    void engineExtras(CardGrid& G, const us::Channel& c) {
+        if (c.inst.type != "image") return;
+        const std::string id = c.id;
+        G.card("Pictures");
+        for (int w = 0; w < 2; w++) {
+            const char* key = w ? "imgB" : "imgA";
+            auto* pad = new ImagePad(); pad->setB64(c.inst.str(key, "")); pad->setTooltip(juce::String(w ? "Picture B" : "Picture A") + ": draw with the mouse (right button darkens), or drop a picture file here");
+            pad->onChange = [this, id, key](const std::string& b) { for (auto& x : doc.p.channels) if (x.id == id) x.inst.p.set(key, juce::String(b)); doc.commit(); };
+            G.full(pad, 120);
+            auto* ld = new Btn(w ? u8("Load picture B…") : u8("Load picture A…")); ld->sm = true;
+            ld->onClick = [this, pad] { imgChooser = std::make_unique<juce::FileChooser>("Choose a picture", juce::File(), "*.png;*.jpg;*.jpeg;*.gif;*.bmp");
+                imgChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [pad](const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) pad->load(fc.getResult()); }); };
+            auto* inv = new Btn("Invert"); inv->sm = true; inv->onClick = [pad] { for (auto& p : pad->px) p = (uint8_t)(255 - p); pad->repaint(); if (pad->onChange) pad->onChange(pad->b64()); };
+            auto* nz = new Btn("Noise"); nz->sm = true; nz->onClick = [pad] { juce::Random r; for (auto& p : pad->px) p = (uint8_t)r.nextInt(256); pad->repaint(); if (pad->onChange) pad->onChange(pad->b64()); };
+            auto* cl = new Btn("Clear"); cl->sm = true; cl->onClick = [pad] { std::fill(pad->px.begin(), pad->px.end(), (uint8_t)0); pad->repaint(); if (pad->onChange) pad->onChange(pad->b64()); };
+            G.add(ld, ld->idealWidth(), CTL()); G.add(inv, inv->idealWidth(), CTL()); G.add(nz, nz->idealWidth(), CTL()); G.add(cl, cl->idealWidth(), CTL());
+        }
+        G.note("Wavetable: each row of the picture is one cycle of a wave, Scan moves down the rows. Spectrum: each column is a moment and each row a harmonic (top = highest). Raw: the pixels played straight out.");
+    }
     void samplerUI() {
         auto& G = cv.grid; G.minCol = 290; auto* c = ch(); const std::string id = c->id;
         G.card("Sound source");

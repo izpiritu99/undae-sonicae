@@ -498,7 +498,7 @@ std::unique_ptr<Engine::Graph> Engine::build(std::shared_ptr<Project> p, double 
 void Engine::prepare(double sampleRate, int block) { sr = sampleRate; maxBlock = std::max(block, 128); if (proj) setProject(proj); }
 
 void Engine::setProject(std::shared_ptr<Project> p) {
-    proj = std::move(p); sentProj.push_back(proj); liveKey = structureKey(*proj); syncPlugins(*proj);
+    proj = std::move(p); sentProj.push_back(proj); prepareEngineData(*proj, *bank); liveKey = structureKey(*proj); syncPlugins(*proj);
     auto g = build(proj, sr, maxBlock);
     std::lock_guard<std::mutex> lk(liveLock);
     live = std::move(g); playing = false; posTicks = 0;
@@ -516,7 +516,7 @@ std::string Engine::structureKey(const Project& p) {
 
 void Engine::update(std::shared_ptr<Project> p) {
     if (!proj) { setProject(std::move(p)); return; }
-    proj = p; sentProj.push_back(p); syncPlugins(*p);
+    proj = p; sentProj.push_back(p); prepareEngineData(*p, *bank); syncPlugins(*p);
     const std::string key = structureKey(*p);
     if (key == liveKey) { pendingProj.store(std::move(p)); return; }
     liveKey = key;

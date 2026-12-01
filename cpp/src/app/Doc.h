@@ -20,6 +20,7 @@ const FxSpec* fxSpec(const std::string& type);
 const std::vector<FxSpec>& instSpecs();
 const FxSpec* instSpec(const std::string& type);
 us::FxSlot newInst(const std::string& type);
+std::string defaultImage(int which);   // the Image synth's starting pictures (base64 of 128 x 64 bytes)
 us::FxSlot newFx(const std::string& type);
 // Effect chains: ready-made strips (original settings) that add several slots at once, and the Mixer menu categories.
 struct FxChain { const char* name; const char* note; std::vector<std::pair<std::string, std::vector<std::pair<const char*, juce::var>>>> slots; };
