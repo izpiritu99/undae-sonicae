@@ -1,5 +1,5 @@
 # Builds the native edition for Windows, macOS and Linux and publishes them as a GitHub Release (tag v<version>).
-# Start it from the Actions tab ("Run workflow") or: gh workflow run release.yml -f version=0.5.2
+# Start it from the Actions tab ("Run workflow") or: gh workflow run release.yml -f version=0.5.3
 # The Android APK is built on the owner's PC (it keeps the same signing key as the phone's install) and added with
 # gh release upload v<version> <apk>.
 name: Release
@@ -10,7 +10,7 @@ on:
       version:
         description: "Version (the tag will be v<version>)"
         required: true
-        default: "0.5.2"
+        default: "0.5.3"
       platforms:
         description: "Which to build: all, or a list like windows,linux (files of the others stay as they are)"
         required: true
@@ -90,7 +90,7 @@ jobs:
       - name: Build, self-test, sign, pack
         run: |
           cpp/build-mac.sh Release
-          mv cpp/dist/Undae-Sonicae-0.5.2-mac.dmg "cpp/dist/Undae-Sonicae-${{ inputs.version }}-mac.dmg" 2>/dev/null || true
+          mv cpp/dist/Undae-Sonicae-0.5.3-mac.dmg "cpp/dist/Undae-Sonicae-${{ inputs.version }}-mac.dmg" 2>/dev/null || true
       - uses: actions/upload-artifact@v5
         with:
           name: mac

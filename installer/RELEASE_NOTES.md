@@ -1,7 +1,8 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
-own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
+own synth and sampler, seven experimental instruments, about 60 built-in effects, and plug-ins on the desktop.
+Projects (`.undae.json`) open on every platform.
 
-## Since 0.5.2
+## What's new in 0.5.3
 
 - **Automation clips**: automation now comes in clips that sit on the song's tracks like patterns, so you can put each
   one under the music it shapes. Drag a clip by its name strip to move it to any track or time, and drag its right edge to
