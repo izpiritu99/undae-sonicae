@@ -82,7 +82,17 @@ struct Bus {
 struct Clip { std::string id, pat, color; int track = 0; double start = 0, len = 1, off = 0; bool mute = false; std::string group; };
 struct AudioClip { std::string id, sample, name, bus = "master", color, group; int track = 0; double start = 0, len = 1, off = 0, gain = 1, bpm = 0; bool stretch = true, mute = false; };
 struct AutoPt { double t = 0, v = 0; };
-struct AutoLane { std::string id, target; std::vector<AutoPt> pts; };
+// automation clips: like pattern clips, each covers start..start+len (bars) of its lane, with points in ticks from its own
+// start; they can be moved, cut, copied, pasted and muted. Between clips the lane holds the last clip's end value, before
+// the first one it holds the first clip's start value; a lane whose clips are all muted leaves the control alone.
+struct AutoClip { std::string id, color; double start = 0, len = 4; bool mute = false; std::vector<AutoPt> pts;
+                  double at(double rel) const;   // the value rel ticks after the clip's start (held before the first / after the last point)
+                  void sortPts(); };
+struct AutoLane { std::string id, target; std::vector<AutoClip> clips;
+                  bool valueAt(double tick, double bar, double& v) const;   // false when no unmuted clip
+                  static AutoLane make(const std::string& target, double v, double bars);   // one clip from the start, at value v
+                  AutoClip* clipAt(double bar);   // the unmuted clip covering this bar position (the topmost), or null
+};
 struct Marker { std::string id, name; double t = 0; };   // bars
 struct Link { std::string id, target; int ch = 0, cc = 0; };   // a MIDI controller linked to an automation target
 // Universal modulation: an LFO (sine, triangle, saw, square, random) or an envelope follower (a bus's level) moving any

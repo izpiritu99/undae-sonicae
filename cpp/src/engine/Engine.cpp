@@ -276,10 +276,7 @@ struct Engine::Graph {
     // song automation at tick position `tick` (song mode only)
     void applyAuto(double tick) {
         for (auto& l : P->autos) {
-            if (l.pts.empty()) continue;
-            double v;
-            if (tick <= l.pts[0].t) v = l.pts[0].v;
-            else { v = l.pts.back().v; for (size_t i = 1; i < l.pts.size(); i++) if (tick < l.pts[i].t) { const auto& a = l.pts[i - 1]; const auto& b = l.pts[i]; v = a.v + (b.v - a.v) * (tick - a.t) / (b.t - a.t ? b.t - a.t : 1); break; } }
+            double v; if (!l.valueAt(tick, P->bar(), v)) continue;
             juce::StringArray parts; parts.addTokens(juce::String(l.target), ":", ""); if (parts.size() < 2) continue;
             const std::string kind = parts[0].toStdString(), id = parts[1].toStdString(), key = parts.size() > 2 ? parts[2].toStdString() : "";
             if (kind == "master") masterPitch = v;
@@ -303,11 +300,7 @@ struct Engine::Graph {
         return 1;
     }
     double laneAt(const std::string& target, double tick) const {   // NaN when the target has no lane
-        for (auto& l : P->autos) if (l.target == target && !l.pts.empty()) {
-            if (tick <= l.pts[0].t) return l.pts[0].v;
-            for (size_t i = 1; i < l.pts.size(); i++) if (tick < l.pts[i].t) { const auto& a = l.pts[i - 1]; const auto& b = l.pts[i]; return a.v + (b.v - a.v) * (tick - a.t) / (b.t - a.t ? b.t - a.t : 1); }
-            return l.pts.back().v;
-        }
+        for (auto& l : P->autos) if (l.target == target) { double v; if (l.valueAt(tick, P->bar(), v)) return v; }
         return std::numeric_limits<double>::quiet_NaN();
     }
     void applyMods(int n, double t) {
@@ -501,7 +494,7 @@ std::unique_ptr<Engine::Graph> Engine::build(std::shared_ptr<Project> p, double 
 void Engine::prepare(double sampleRate, int block) { sr = sampleRate; maxBlock = std::max(block, 128); if (proj) setProject(proj); }
 
 void Engine::setProject(std::shared_ptr<Project> p) {
-    proj = std::move(p); liveKey = structureKey(*proj); syncPlugins(*proj);
+    proj = std::move(p); sentProj.push_back(proj); liveKey = structureKey(*proj); syncPlugins(*proj);
     auto g = build(proj, sr, maxBlock);
     std::lock_guard<std::mutex> lk(liveLock);
     live = std::move(g); playing = false; posTicks = 0;
@@ -519,7 +512,7 @@ std::string Engine::structureKey(const Project& p) {
 
 void Engine::update(std::shared_ptr<Project> p) {
     if (!proj) { setProject(std::move(p)); return; }
-    proj = p; syncPlugins(*p);
+    proj = p; sentProj.push_back(p); syncPlugins(*p);
     const std::string key = structureKey(*p);
     if (key == liveKey) { pendingProj.store(std::move(p)); return; }
     liveKey = key;
@@ -548,7 +541,10 @@ void Engine::syncPlugins(const Project& p) {
 
 void Engine::reloadPlugins() { { std::lock_guard<std::mutex> l(poolLock); pool.clear(); } liveKey.clear(); if (proj) update(proj); }
 
-void Engine::collectGarbage() { if (Graph* old = retiredGraph.exchange(nullptr)) delete old; }
+void Engine::collectGarbage() {
+    if (Graph* old = retiredGraph.exchange(nullptr)) delete old;
+    for (size_t i = 0; i + 1 < sentProj.size();) { if (sentProj[i].use_count() == 1) sentProj.erase(sentProj.begin() + (long)i); else i++; }
+}
 
 juce::AudioBuffer<float> Engine::render(Mode m, const std::string& pid, int loops, double rate, std::function<void(double)> progress) {
     if (!proj) throw std::runtime_error("No project loaded");

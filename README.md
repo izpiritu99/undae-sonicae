@@ -38,7 +38,7 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   lengths in beats, row views (steps, notes, waveform).
 - **Piano Roll**: draw, select, slice, erase and more; velocity lane; snap with triplets; scale highlight and lock;
   ghost notes; quantise, legato, chop, arpeggiate, strum, humanise; slides; loops.
-- **Song**: pattern and audio clips on the same tracks, automation lanes (draw them or record fader moves),
+- **Song**: pattern and audio clips on the same tracks, automation clips in lanes that move, cut, copy, paste and mute like patterns (draw them or record fader moves),
   arrangements (chunks) that can each keep their own mixer and switch while playing, three- and four-point source /
   destination editing of takes, and a video window for scoring (Windows, macOS).
 - **Mixer**: master, insert and send buses with free routing (drawn as patch cables), a back panel for patching sends

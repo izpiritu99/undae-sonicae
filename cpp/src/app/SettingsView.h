@@ -174,6 +174,7 @@ private:
         sec("Layout");
         row("Workspace", sel({ { "single", "One deck" }, { "stack", "Two decks, stacked" }, { "side", "Two decks, side by side" }, { "tri", "Three decks (one wide, two below)" }, { "quad", "Four decks (2 x 2)" } }, P().getValue("layout", narrowScreen() ? "single" : "stack"), [this](auto v) { up("layout", v); }), "Any view can live in any deck. Phones always use one deck.", 210);
         row("Floating deck", check("float", false), "An extra deck in a panel you can drag by its tab bar", 30);
+        row("Help box in the top bar", check("helpBox", true), "Shows the name and description of whatever the mouse is over, beside Undo", 30);
         row("On-screen keyboard", check("keys", false), {}, 30);
         sec("Editing");
         row("Song snap", sel({ { "1", "Bar" }, { "0.5", "1/2 bar" }, { "0.25", "Beat" }, { "0.125", "1/2 beat" }, { "0.0625", "Step" }, { "0", "Off" } }, juce::String(P().getDoubleValue("songSnap", 1)), [this](auto v) { up("songSnap", v.getDoubleValue()); doc.sendChangeMessage(); }), "Grid for placing and moving clips in the Song view. Alt while dragging ignores it.");

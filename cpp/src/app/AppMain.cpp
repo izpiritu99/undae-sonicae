@@ -264,6 +264,42 @@ public:
 // --- link mode: a see-through layer over the window while the top bar's Link button is on. A click picks the control
 // under it (knobs, faders, pans: anything with a link target) instead of moving it; the next controller knob moved is
 // linked to it. Already-linked controls get a "CC n" badge. Esc or the Link button ends the mode. ------------------------
+// The help box in the top bar: the name and description of whatever the mouse is over (from its tooltip), so icons
+// explain themselves without waiting for a tooltip
+class HelpBox : public juce::Component, private juce::Timer {
+public:
+    HelpBox() { setInterceptsMouseClicks(false, false); startTimerHz(12); }
+    void paint(juce::Graphics& g) override {
+        auto r = getLocalBounds().toFloat().reduced(2, 1);
+        if (title.isEmpty() && body.isEmpty()) { g.setColour(DIM.withAlpha(0.7f)); g.setFont(font(FS * 0.76f)); g.drawFittedText("Point at a button or control to see what it does", r.toNearestInt(), juce::Justification::centredLeft, 2); return; }
+        for (float k = 0.8f; k >= 0.6f; k -= 0.05f) {   // shrink a little to fit two lines; past that the end is cut
+            juce::AttributedString a; a.setWordWrap(juce::AttributedString::byWord); a.setJustification(juce::Justification::centredLeft);
+            if (title.isNotEmpty()) a.append(title + (body.isNotEmpty() ? "  " : ""), fontB(FS * k), TEXT);
+            if (body.isNotEmpty()) a.append(body, font(FS * k), DIM);
+            juce::TextLayout t; t.createLayout(a, r.getWidth());
+            if (t.getHeight() <= r.getHeight() || k < 0.62f) { g.saveState(); g.reduceClipRegion(r.toNearestInt()); t.draw(g, r.withY(r.getY() + std::max(0.f, (r.getHeight() - t.getHeight()) / 2)).withHeight(t.getHeight())); g.restoreState(); return; }
+        }
+    }
+private:
+    juce::String title, body, lastTip;
+    void timerCallback() override {
+        if (!isShowing()) return;
+        juce::String name, tip;
+        for (auto* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse(); c; c = c->getParentComponent())
+            if (auto* t = dynamic_cast<juce::TooltipClient*>(c)) { tip = t->getTooltip(); if (tip.isNotEmpty()) { if (auto* b = dynamic_cast<juce::Button*>(c)) name = b->getButtonText(); break; } }
+        if (tip == lastTip) return; lastTip = tip; title.clear(); body.clear();
+        if (tip.isNotEmpty()) {
+            int cut = -1, skip = 0;
+            for (auto* sep : { ": ", " - ", ". " }) { const int i = tip.indexOf(sep); if (i > 0 && i <= 48 && (cut < 0 || i < cut)) { cut = i; skip = (int)strlen(sep); } }
+            if (cut > 0) { title = tip.substring(0, cut); body = tip.substring(cut + skip).trim(); }
+            else if (tip.length() <= 48) title = tip;
+            else { title = name.trim(); body = tip; }
+            if (body.isNotEmpty()) body = body.substring(0, 1).toUpperCase() + body.substring(1);
+        }
+        repaint();
+    }
+};
+
 class LinkOverlay : public juce::Component {
 public:
     std::function<void(juce::Point<int>)> onPick; std::function<void(juce::Graphics&)> paintBadges;
@@ -546,9 +582,19 @@ public:
             { 'Q', 12 }, { '2', 13 }, { 'W', 14 }, { '3', 15 }, { 'E', 16 }, { 'R', 17 }, { '5', 18 }, { 'T', 19 }, { '6', 20 }, { 'Y', 21 }, { '7', 22 }, { 'U', 23 }, { 'I', 24 }, { '9', 25 }, { 'O', 26 }, { '0', 27 }, { 'P', 28 } };
         auto it = m.find(juce::CharacterFunctions::toUpperCase((juce::juce_wchar)code)); return it == m.end() ? -1 : it->second;
     }
+    // notes played on the computer keys stop when their key comes up, even when a menu or another window took the keyboard
+    // (the key-up then never reaches us): checked here and on every timer tick; where the key state cannot be read while
+    // something else has the keyboard (macOS, Linux), losing the keyboard ends them
+    void releaseTyped() {
+        if (typed.empty()) return; bool away = !hasKeyboardFocus(true);
+#if JUCE_WINDOWS
+        away = false;
+#endif
+        for (auto it = typed.begin(); it != typed.end();) { if (away || !juce::KeyPress::isKeyCurrentlyDown(it->first)) { liveNote(it->second, false, 0); it = typed.erase(it); } else ++it; }
+    }
     bool keyStateChanged(bool down) override {
         if (down) return false;
-        for (auto it = typed.begin(); it != typed.end();) { if (!juce::KeyPress::isKeyCurrentlyDown(it->first)) { liveNote(it->second, false, 0); it = typed.erase(it); } else ++it; }
+        releaseTyped();
         return false;
     }
     bool keyPressed(const juce::KeyPress& k) override {
@@ -577,7 +623,7 @@ public:
             const auto t = lastTouched(); auto tg = t.empty() ? std::optional<Doc::Target>() : doc.target(t);
             if (!tg) { toast("Move a knob or fader first, then press this again"); return; }
             if (id == "linkLast") { learning = t; toast(tg->label + u8(": move a knob or fader on your MIDI controller… (Esc cancels)")); return; }
-            if (!doc.lane(t)) { us::AutoLane l; l.id = us::newId(); l.target = t; l.pts.push_back({ 0, tg->get() }); doc.p.autos.push_back(l); doc.commit(); toast("Automation lane for " + tg->label); }
+            if (!doc.lane(t)) { doc.p.autos.push_back(us::AutoLane::make(t, tg->get(), doc.p.songBars())); doc.commit(); toast("Automation lane for " + tg->label); }
             else toast(tg->label + " already has an automation lane");
             gotoView("song", {});
         }
@@ -666,7 +712,7 @@ private:
     // --- top bar ---
     Btn brandB{ {}, Btn::Tb }, playB{ {}, Btn::Big, "play" }, recB{ {}, Btn::Tb, "rec" }, metB{ {}, Btn::Tb, "metro" }, tapB{ "Tap" }, sigB{ "4/4" }, patMore{ u8("⋯"), Btn::Tb }, posB{ {}, Btn::Tb },
         undoB{ {}, Btn::Tb, "undo" }, redoB{ {}, Btn::Tb, "redo" }, midiB{ {}, Btn::Tb, "midi" }, linkB{ {}, Btn::Tb, "link" }, keysB{ {}, Btn::Tb, "keys" };
-    LinkOverlay linkLayer; bool linkMode = false;
+    LinkOverlay linkLayer; bool linkMode = false; HelpBox helpBox; bool helpWanted = true;
 #if US_VIDEO
     std::unique_ptr<VideoWindow> videoWin; std::string videoLoaded;
     void syncVideo() {   // follow the song: open the project's video, then keep it at the song position
@@ -699,6 +745,7 @@ private:
         if (!logo.isValid()) logo = juce::ImageCache::getFromMemory(BinaryData::wordmark_png, BinaryData::wordmark_pngSize);
 #endif
         for (juce::Component* c : std::initializer_list<juce::Component*>{ &brandB, &playB, &recB, &metB, &modeSeg, &bpm, &bpmL, &tapB, &sigB, &patBox, &patMore, &posB, &pitch, &undoB, &redoB, &midiB, &linkB, &keysB }) addAndMakeVisible(c);
+        addChildComponent(helpBox);
         brandB.setAlpha(0.01f); brandB.setTooltip("Project menu"); brandB.onClick = [this] { projectMenu(); };
         playB.setTooltip("Play / stop (Space)"); playB.onClick = [this] { togglePlay(); };
         recB.rec = true; recB.setTooltip("Record - choose what to capture, then press play"); recB.onClick = [this] { if (doc.rec) { doc.rec = false; recB.setOn(false); return; } recordDialog(); };
@@ -715,9 +762,9 @@ private:
         pitch.sized(Knob::Xs); pitch.setLink("master:pitch"); pitch.fmt = [](double v) { return (v > 0 ? "+" : "") + juce::String(v, std::abs(v - std::round(v)) < 0.005 ? 0 : 2) + " st"; };
         pitch.onChange = [this](double v) { doc.p.masterPitch = std::abs(v) < 0.02 ? 0 : v; doc.live(); doc.autoWrite("master:pitch", v); }; pitch.onDone = [this] { doc.commit(); };
         pitch.s.setTooltip("Master pitch: transposes every instrument (built-in in cents, plug-ins in whole semitones). Right-click for more.");
-        undoB.setTooltip("Undo"); redoB.setTooltip("Redo"); undoB.onClick = [this] { doc.undo(); }; redoB.onClick = [this] { doc.redo(); };
-        midiB.setTooltip("MIDI devices"); midiB.onClick = [this] { midiMenu(); };
-        linkB.setTooltip("Link controls to a MIDI controller: click a control, move a knob on the controller; repeat. Esc ends");
+        undoB.setTooltip("Undo (Ctrl+Z): take back the last change"); redoB.setTooltip("Redo (Ctrl+Y): bring back what Undo took back"); undoB.onClick = [this] { doc.undo(); }; redoB.onClick = [this] { doc.redo(); };
+        midiB.setTooltip("MIDI devices: choose the keyboards and controllers that play the selected channel"); midiB.onClick = [this] { midiMenu(); };
+        linkB.setTooltip("Link mode: click a control on screen, then move a knob on your MIDI controller to link them; repeat. Esc ends");
         linkB.onClick = [this] { setLinkMode(!linkMode); };
         addChildComponent(linkLayer);
         linkLayer.onPick = [this](juce::Point<int> p) { pickLinkTarget(p); };
@@ -731,7 +778,7 @@ private:
                     const auto f = mono(FS * 0.62f); const int w = textW(f, t) + 8; juce::Rectangle<float> b((float)r.getRight() - w + 2, (float)r.getY() - 4, (float)w, 13);
                     g.setColour(ACCENT2); g.fillRoundedRectangle(b, 4); g.setColour(ONACC); g.setFont(f); g.drawText(t, b.toNearestInt(), juce::Justification::centred); } }
         };
-        keysB.setTooltip("On-screen keyboard (Alt+K)"); keysB.setOn(props->getBoolValue("keys", false)); keysB.onClick = [this] { runAction("keys"); };
+        keysB.setTooltip("On-screen keyboard (Alt+K): play the selected channel with the mouse or the computer keys"); keysB.setOn(props->getBoolValue("keys", false)); keysB.onClick = [this] { runAction("keys"); };
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override {   // scroll over the tempo: 1 BPM per notch, 5 with Shift
         if (e.eventComponent == &bpm) { setBpm(juce::jlimit(40.0, 260.0, std::round(doc.p.bpm) + (w.deltaY > 0 ? 1 : -1) * (e.mods.isShiftDown() ? 5 : 1))); return; }
@@ -739,7 +786,7 @@ private:
     }
     void setBpm(double v) { if (doc.p.bpm == v) { bpm.setText(juce::String(v, v == std::round(v) ? 0 : 1), false); return; } doc.p.bpm = v; doc.commit(); }
     void layoutTop(juce::Rectangle<int>& r) {
-        grpR.clear(); meterR = {}; statsR = {}; const int c = CTL(), pad = 3, W = r.getWidth(); const bool hideLabels = W < 1120;
+        grpR.clear(); meterR = {}; statsR = {}; helpBox.setVisible(false); const int c = CTL(), pad = 3, W = r.getWidth(); const bool hideLabels = W < 1120;
         bpmL.setVisible(!hideLabels); const bool showMeter = W >= 860, showStats = W >= 1050 && !(isTouch() && W < 1360);
         // The bar's items, in .grp boxes: transport, tempo, pattern, and undo / redo / MIDI / keyboard at the right end. When they do
         // not fit on one row (narrow windows, phones) it takes two: logo, transport and tempo; then pattern and the tools. Before
@@ -775,8 +822,12 @@ private:
             if (first) { brandB.setBounds(x, y + (lineH - b.logoH) / 2, b.brandW, b.logoH); x += b.brandW + b.gap; }
             if (rows.size() == 1) {   // one row: the tools at the right end, the load meters before them when there is room
                 for (auto* g : { &b.t, &b.m, &b.p }) x += put(*g, x, lineH) + b.gap;
-                const int uw = b.u.w(); if (showStats) { const int room = r.getRight() - b.edge - uw - b.gap - x; const int full = 34 + 8 + 60 + 8 + 56 + 8 + 40 + 16, part = 34 + 8 + 56 + 8 + 40 + 16;
-                    statsHist = room >= full && W >= 1240; const int sw = statsHist ? full : part; if (sw <= room) { grpR.push_back({ x, y + (lineH - rowH) / 2, sw, rowH }); statsR = grpR.back(); } }
+                const int uw = b.u.w(); const bool wantHelp = !isTouch() && props->getBoolValue("helpBox", true); int room = r.getRight() - b.edge - uw - b.gap - x;
+                if (showStats) { const int sroom = room - (wantHelp ? 190 + b.gap : 0); const int full = 34 + 8 + 60 + 8 + 56 + 8 + 40 + 16, part = 34 + 8 + 56 + 8 + 40 + 16;
+                    statsHist = sroom >= full && W >= 1240; const int sw = statsHist ? full : part; if (sw <= sroom) { grpR.push_back({ x, y + (lineH - rowH) / 2, sw, rowH }); statsR = grpR.back(); room -= sw + b.gap; } }
+                if (wantHelp && room >= 150) {   // the help box, just left of undo / redo / MIDI / link / keyboard
+                    const int hw = std::min(room, 440); juce::Rectangle<int> hr(r.getRight() - b.edge - uw - b.gap - hw, y + (lineH - rowH) / 2, hw, rowH);
+                    grpR.push_back(hr); helpBox.setBounds(hr.reduced(8, 2)); helpBox.setVisible(true); }
                 put(b.u, r.getRight() - b.edge - uw, lineH);
             } else {   // rows of two or three: the pattern box takes some of the spare width; a little left over lines the last box up on the right
                 int slack = r.getWidth() - rowW(b, row, first);
@@ -872,8 +923,9 @@ private:
     void linkItems(Menu& m, const std::string& target, double v) {
         auto* lane = doc.lane(target);
         m.sep(); m.head("Automation");
-        m.item(lane ? "Show its automation lane" : "Create automation lane", [this, target, v] { if (!doc.lane(target)) { us::AutoLane l; l.id = us::newId(); l.target = target; l.pts.push_back({ 0, v }); doc.p.autos.push_back(l); doc.commit(); } gotoView("song", {}); });
-        m.item("Start the song at this value", [this, target, v] { if (auto* l = doc.lane(target)) { l->pts.erase(std::remove_if(l->pts.begin(), l->pts.end(), [](auto& p) { return p.t <= 0; }), l->pts.end()); l->pts.insert(l->pts.begin(), { 0, v }); doc.commit(); } }, lane != nullptr);
+        m.item(lane ? "Show its automation lane" : "Create automation lane", [this, target, v] { if (!doc.lane(target)) { doc.p.autos.push_back(us::AutoLane::make(target, v, doc.p.songBars())); doc.commit(); } gotoView("song", {}); });
+        m.item("Start the song at this value", [this, target, v] { if (auto* l = doc.lane(target)) { auto* c = l->clipAt(0); if (!c) { us::AutoClip z; z.id = us::newId(); z.len = 1; l->clips.push_back(z); c = &l->clips.back(); }
+            c->pts.erase(std::remove_if(c->pts.begin(), c->pts.end(), [](auto& p) { return p.t <= 0; }), c->pts.end()); c->pts.insert(c->pts.begin(), { 0, v }); doc.commit(); } }, lane != nullptr);
         m.head("Modulation");   // universal modulation: any modulator can move this control
         { Menu mm; auto tg = doc.target(target);
           auto addTo = [this, target, tg](us::Modulator& md) { for (auto& t : md.targets) if (t.target == target) return; md.targets.push_back({ target, md.kind == "env" ? 0.5 : 0.3, tg ? tg->min : 0, tg ? tg->max : 1 }); };
@@ -1172,12 +1224,12 @@ private:
     }
     double lastAutosave = 0, lastBackup = 0, lastStats = 0; std::atomic<int> callbacks{ 0 }; std::atomic<double> worstMs{ 0 }, totalMs{ 0 }; std::atomic<float> maxPeak{ 0 }, lastLoad{ 0 };
     void timerCallback() override {
-        engine.collectGarbage(); drainRecording(); pollPlugins();
+        engine.collectGarbage(); drainRecording(); pollPlugins(); releaseTyped();
 #if US_VIDEO
         if (!doc.p.video.empty() || videoWin) syncVideo();
 #endif
 #if JUCE_ANDROID || JUCE_IOS
-        if (++safeTick >= 15) { safeTick = 0; if (safeArea() != laidOut) resized(); }   // the notch and system bars moved without the window changing size (a rotation)
+        if (++safeTick >= 15) { safeTick = 0; const bool hb = props->getBoolValue("helpBox", true); if (safeArea() != laidOut || hb != helpWanted) { helpWanted = hb; resized(); } }   // the notch and system bars moved without the window changing size (a rotation)
 #endif
         if (linkDirty) { linkDirty = false; doc.commit(); }
         // loop record off: one pass, then stop; on, each audio pass becomes its own take (stacked)

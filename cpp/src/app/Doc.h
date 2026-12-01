@@ -79,7 +79,7 @@ public:
     void audition(int note, bool on, double vel = 0.8) { if (auto* c = chan()) { if (on) eng.noteOn(c->id, note, vel); else eng.noteOff(c->id, note); } }
 private:
     std::vector<std::shared_ptr<us::Project>> hist; int hi = -1; bool uncommitted = false;
-    std::map<std::string, double> lastAutoTick;
+    std::map<std::string, double> lastAutoTick; std::map<std::string, std::string> recAutoClip;   // per target: the automation clip being recorded into
     std::deque<std::shared_ptr<us::Project>> recent;   // keeps live snapshots alive, so the audio thread never frees one
     void push(std::shared_ptr<us::Project> s);
 };

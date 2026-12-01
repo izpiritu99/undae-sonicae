@@ -1,6 +1,19 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
+## Since 0.5.2
+
+- **Automation clips**: automation in the Song view now comes in clips, like patterns. Drag a clip by its coloured top
+  strip to move it, drag its right edge to resize it, and cut, copy, paste, duplicate, mute or delete it with the same
+  tools, keys and menus as pattern clips. Click inside a clip to add a point, right-click a point to remove it. Click an
+  empty spot in a lane to start a new clip. Older projects open with each lane as one clip.
+- **Help box**: the box beside Undo shows the name and description of whatever the mouse is over, so you can tell what
+  each icon does (for example the Slice tool in the Piano Roll and Song view). You can turn it off in Settings.
+- **Stuck notes**: a note played on the computer keys now stops when you let go, even if a menu (such as Wave) was
+  open at the time.
+- **Smoother playback while editing**: old copies of the project are now freed outside the audio thread. Before, a knob
+  or clip drag could cause small dropouts.
+
 ## What's new in 0.5.2
 
 - **Plug-in folders**: Settings › Plug-ins › Add plug-in folder… as many times as you like, on any drive; each is

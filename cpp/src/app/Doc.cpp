@@ -342,10 +342,15 @@ std::optional<Doc::Target> Doc::target(const std::string& t) {
 void Doc::autoWrite(const std::string& t, double v) {
     if (!recAuto || !rec || !song || !eng.isPlaying()) return;
     auto* l = lane(t); if (!l) { us::AutoLane nl; nl.id = us::newId(); nl.target = t; p.autos.push_back(nl); l = &p.autos.back(); }
-    const double tick = eng.positionTicks();
+    const double tick = eng.positionTicks(), B = p.bar(), b = tick / B;
+    // into the clip under the play position; past its end a clip being recorded grows, elsewhere a new one starts on the bar
+    us::AutoClip* c = l->clipAt(b);
+    if (!c) for (auto& z : l->clips) if (!z.mute && z.id == recAutoClip[t] && b >= z.start) { z.len = std::max(z.len, std::ceil(b + 1e-6) - z.start); c = &z; }
+    if (!c) { us::AutoClip z; z.id = us::newId(); z.start = std::floor(b); z.len = 1; l->clips.push_back(z); c = &l->clips.back(); }
+    recAutoClip[t] = c->id; const double rel = tick - c->start * B, from = lastAutoTick[t] - c->start * B;
     // replace points the pass has moved over since the last write (recording overwrites), then add this one
-    l->pts.erase(std::remove_if(l->pts.begin(), l->pts.end(), [&](const us::AutoPt& q) { return q.t > lastAutoTick[t] && q.t <= tick; }), l->pts.end());
-    l->pts.push_back({ tick, v }); std::sort(l->pts.begin(), l->pts.end(), [](auto& a, auto& b) { return a.t < b.t; });
+    c->pts.erase(std::remove_if(c->pts.begin(), c->pts.end(), [&](const us::AutoPt& q) { return q.t > from && q.t <= rel; }), c->pts.end());
+    c->pts.push_back({ rel, v }); c->sortPts();
     lastAutoTick[t] = tick; dirty = true;
 }
 

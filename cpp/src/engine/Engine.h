@@ -2,6 +2,7 @@
 // master, solo / mute, effects), song automation and audio clips. Renders offline (export) or in real time (the app).
 #pragma once
 #include <array>
+#include <deque>
 #include <map>
 #include <atomic>
 #include <memory>
@@ -102,6 +103,9 @@ private:
     std::atomic<bool> playing{ false }; std::atomic<double> posTicks{ 0 };
     std::atomic<float> peaks[2]{ 0.f, 0.f }; std::atomic<int> voices{ 0 };
     std::array<std::atomic<float>, 64> busPeaks{}, busLo{}, busHi{}; std::array<std::atomic<float>, 16> inPeaks{};
+    // every snapshot handed to the audio thread stays referenced here until the audio thread has let go of it, so a project is
+    // never freed on the audio thread (that would be a dropout); collectGarbage() frees the ones only this list still holds
+    std::deque<std::shared_ptr<Project>> sentProj;
     AtomicShared<Project> pendingProj; std::atomic<Graph*> pendingGraph{ nullptr }, retiredGraph{ nullptr };
     std::string liveKey; std::string pendingPat; bool patChanged = false;
     static std::string structureKey(const Project& p);

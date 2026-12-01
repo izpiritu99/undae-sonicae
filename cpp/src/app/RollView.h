@@ -33,8 +33,8 @@ public:
         for (juce::Component* c : std::initializer_list<juce::Component*>{ &chanBox, &tools, &snapL, &snapBox, &stampBox, &keyL, &rootBox, &scaleBox, &slideB, &lockB, &loopB, &ghostB, &followB, &toolsB, &zoomOut, &zoomIn, &grid }) addAndMakeVisible(c);
         if (isTouch()) for (auto* b : { &allB, &copyB, &pasteB, &dupB, &delB }) { addAndMakeVisible(b); b->sm = true; }
         chanBox.setTooltip("Channel being edited"); chanBox.onChange = [this] { const int i = chanBox.getSelectedItemIndex(); if (i >= 0 && i < (int)doc.p.channels.size()) doc.selectChannel(doc.p.channels[(size_t)i].id); };
-        static const char* tips[] = { "Draw (P): tap to add, drag to move, drag the right edge to resize", "Paint (B): drag along a row to paint notes", "Select (E): drag a box", "Slice (C)", "Delete (D) - or right-click",
-            "Mute (T): click or drag over notes to mute / unmute them", "Zoom (Z): click to zoom in, right-click to zoom out", "Play (Y): click to play the pattern from there", "Pan the view" };
+        static const char* tips[] = { "Draw (P): tap to add, drag to move, drag the right edge to resize", "Paint (B): drag along a row to paint notes", "Select (E): drag a box to select notes", "Slice (C): click a note to cut it in two at that point", "Delete (D): click or drag over notes to delete them (or right-click)",
+            "Mute (T): click or drag over notes to mute / unmute them", "Zoom (Z): click to zoom in, right-click to zoom out", "Play (Y): click to play the pattern from there", "Pan: drag to move around the view" };
         for (int i = 0; i < 9; i++) tools.tip(i, tips[i]);
         tools.onChange = [this](int i) { V().tool = TOOLS[i]; };
         { int k = 1; for (auto& [v, l] : snaps()) snapBox.addItem(l, k++); } snapBox.onChange = [this] { const int i = snapBox.getSelectedItemIndex(); if (i >= 0) V().snap = snaps()[(size_t)i].first; grid.repaint(); };

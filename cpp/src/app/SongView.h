@@ -18,7 +18,7 @@ public:
         for (juce::Component* c : std::initializer_list<juce::Component*>{ &menuB, &tools, &snapL, &snapBox, &arrL, &arrBox, &arrMore, &autoB, &trackB, &zoomOut, &zoomIn, &pal, &tl, &hbar, &vbar }) addAndMakeVisible(c);
         if (isTouch()) for (auto* b : { &copyB, &pasteB, &dupB, &delB }) { addAndMakeVisible(b); b->sm = true; }
         menuB.sm = true; menuB.setTooltip("Song menu: view, edit, tools, snap, select, group, zoom, time markers, arrangements"); menuB.onClick = [this] { songMenu().show(at(&menuB)); };
-        static const char* tips[] = { "Draw (P): click to place the picked pattern, drag to move, right edge to resize, right-click to delete", "Paint (B): drag along a track to paint repeated clips",
+        static const char* tips[] = { "Draw (P): click to place the picked pattern, drag to move, right edge to resize, right-click to delete. In an automation lane: click empty space for a new automation clip, click inside one to add a point, drag its top strip to move it, right-click a point to remove it", "Paint (B): drag along a track to paint repeated clips",
             "Delete (D): click or drag over clips to delete them", "Mute (T): click or drag over clips to mute / unmute them", "Slip (S): drag inside a clip to move its content, not the clip",
             "Slice (C): click a clip to cut it in two at that point", "Select (E): drag a box to select; right-click a clip for its menu", "Zoom (Z): click to zoom in, right-click to zoom out", "Play (Y): click to start playing the song from there" };
         for (int i = 0; i < 9; i++) tools.tip(i, tips[i]);
@@ -67,13 +67,13 @@ public:
 
 private:
     static inline const char* TOOLS[] = { "draw", "paint", "erase", "mute", "slip", "slice", "select", "zoom", "play" };
-    static constexpr int RUL = 22; static constexpr float AH = 46;
+    static constexpr int RUL = 22; static constexpr float AH = 60;
     std::vector<std::pair<double, juce::String>> snaps() const { const double B = doc.p.bar(); return { { 1, "Bar" }, { 0.5, "1/2 bar" }, { us::PPQ / B, "1/4" }, { us::PPQ / 2 / B, "1/8" }, { us::PPQ / 3 / B, "1/8T" }, { us::PPQ / 4 / B, "1/16" }, { us::PPQ / 6 / B, "1/16T" }, { us::PPQ / 8 / B, "1/32" }, { us::PPQ / 16 / B, "1/64" }, { 0, "Off" } }; }
     static const std::vector<std::pair<const char*, const char*>>& clipColors() { static const std::vector<std::pair<const char*, const char*>> c = { { "#ff7a59", "Coral" }, { "#ffb84d", "Amber" }, { "#e6d15a", "Yellow" }, { "#7bd88f", "Green" }, { "#45d0c4", "Teal" }, { "#5aa9ff", "Blue" }, { "#9d8cff", "Violet" }, { "#f277c6", "Pink" }, { "#e5484d", "Red" }, { "#a3a3a3", "Grey" }, { "#f0ebe2", "Paper" }, { "#6b5b4b", "Brown" } }; return c; }
 
     Doc& doc; std::string tool = "draw"; float bw = 56, TH = 46; int bars = 32, barH = 40;
     std::set<std::string> picked; std::string srcAudio;   // a picked audio clip source (sample id) to draw with
-    struct ClipCopy { bool audio = false; us::Clip c; us::AudioClip a; };
+    struct ClipCopy { bool audio = false, isAuto = false; us::Clip c; us::AudioClip a; us::AutoClip ac; std::string target; };
     static std::vector<ClipCopy>& clipboard() { static std::vector<ClipCopy> v; return v; }
     std::optional<std::pair<double, double>> songSel;   // time selection (bars)
     Btn menuB{ u8("☰") }, arrMore{ u8("▾") }, autoB{ "+ Automation" }, trackB{ "+ Track" }, zoomOut{ u8("−") }, zoomIn{ "+" }, copyB{ "Copy" }, pasteB{ "Paste" }, dupB{ "Dup" }, delB{ "Del" };
@@ -103,6 +103,21 @@ private:
     Ref ref(const std::string& id) { Ref r; r.c = clipById(id); if (!r.c) r.a = audioById(id); return r; }
     std::vector<Ref> all() { std::vector<Ref> v; for (auto& c : doc.p.clips) { Ref r; r.c = &c; v.push_back(r); } for (auto& a : doc.p.audio) { Ref r; r.a = &a; v.push_back(r); } return v; }
     std::vector<Ref> chosen() { std::vector<Ref> v; for (auto& r : all()) if (picked.count(r.id())) v.push_back(r); return v; }
+    // automation clips (in their lanes; they share the selection with pattern and audio clips)
+    struct ARef { us::AutoLane* l = nullptr; us::AutoClip* c = nullptr; size_t lane = 0; explicit operator bool() const { return c != nullptr; } };
+    ARef autoById(const std::string& id) { for (size_t i = 0; i < doc.p.autos.size(); i++) for (auto& c : doc.p.autos[i].clips) if (c.id == id) return { &doc.p.autos[i], &c, i }; return {}; }
+    std::vector<ARef> autoAll() { std::vector<ARef> v; for (size_t i = 0; i < doc.p.autos.size(); i++) for (auto& c : doc.p.autos[i].clips) v.push_back({ &doc.p.autos[i], &c, i }); return v; }
+    std::vector<ARef> autoChosen() { std::vector<ARef> v; for (auto& a : autoAll()) if (picked.count(a.c->id)) v.push_back(a); return v; }
+    us::AutoLane& laneFor(const std::string& target) { if (auto* l = doc.lane(target)) return *l; us::AutoLane nl; nl.id = us::newId(); nl.target = target; doc.p.autos.push_back(nl); return doc.p.autos.back(); }
+    // cut an automation clip in two at a bar position (no commit): both halves keep the curve, with a point at the cut
+    std::string autoSplit(const std::string& id, double at) {
+        ARef a = autoById(id); if (!a || at <= a.c->start + 1e-6 || at >= a.c->start + a.c->len - 1e-6) return {};
+        const double B = doc.p.bar(), rel = (at - a.c->start) * B, v = a.c->at(rel); us::AutoClip z = *a.c; z.id = us::newId(); z.start = at; z.len = a.c->len - (at - a.c->start); z.pts.clear();
+        z.pts.push_back({ 0, v }); for (auto& q : a.c->pts) if (q.t > rel) z.pts.push_back({ q.t - rel, q.v });
+        a.c->pts.erase(std::remove_if(a.c->pts.begin(), a.c->pts.end(), [&](auto& q) { return q.t >= rel; }), a.c->pts.end()); a.c->pts.push_back({ rel, v }); a.c->len = at - a.c->start;
+        a.l->clips.push_back(z); return z.id;
+    }
+    double lastAutoLen = 4;   // a new automation clip is as long as the last one drawn or resized
     std::set<std::string> withGroups(std::set<std::string> ids) { std::set<std::string> gs; for (auto& r : all()) if (ids.count(r.id()) && !r.group().empty()) gs.insert(r.group()); if (!gs.empty()) for (auto& r : all()) if (gs.count(r.group())) ids.insert(r.id()); return ids; }
     double patBars(const us::Clip& c) const { for (auto& p : doc.p.patterns) if (p.id == c.pat) return p.bars; return 1; }
     static juce::String fmtBars(double d) { return juce::String(d, 3).trimCharactersAtEnd("0").trimCharactersAtEnd("."); }
@@ -143,16 +158,21 @@ private:
     void drop(std::set<std::string> ids) {
         doc.p.clips.erase(std::remove_if(doc.p.clips.begin(), doc.p.clips.end(), [&](auto& c) { return ids.count(c.id) > 0; }), doc.p.clips.end());
         doc.p.audio.erase(std::remove_if(doc.p.audio.begin(), doc.p.audio.end(), [&](auto& c) { return ids.count(c.id) > 0; }), doc.p.audio.end());
+        for (auto& l : doc.p.autos) l.clips.erase(std::remove_if(l.clips.begin(), l.clips.end(), [&](auto& c) { return ids.count(c.id) > 0; }), l.clips.end());
         for (auto& i : ids) picked.erase(i); doc.commit();
     }
     void duplicate() {
-        auto g = chosen(); if (g.empty()) return; double a = 1e18, b = 0; for (auto& r : g) { a = std::min(a, r.start()); b = std::max(b, r.start() + r.len()); }
-        std::vector<us::Clip> nc; std::vector<us::AudioClip> na;
+        auto g = chosen(); auto ga = autoChosen(); if (g.empty() && ga.empty()) return; double a = 1e18, b = 0; for (auto& r : g) { a = std::min(a, r.start()); b = std::max(b, r.start() + r.len()); }
+        for (auto& r : ga) { a = std::min(a, r.c->start); b = std::max(b, r.c->start + r.c->len); }
+        std::vector<us::Clip> nc; std::vector<us::AudioClip> na; std::vector<std::pair<std::string, us::AutoClip>> nz;
         for (auto& r : g) { if (r.c) { us::Clip z = *r.c; z.id = us::newId(); z.start += b - a; nc.push_back(z); } else { us::AudioClip z = *r.a; z.id = us::newId(); z.start += b - a; na.push_back(z); } }
-        picked.clear(); for (auto& z : nc) { doc.p.clips.push_back(z); picked.insert(z.id); } for (auto& z : na) { doc.p.audio.push_back(z); picked.insert(z.id); } doc.commit();
+        for (auto& r : ga) { us::AutoClip z = *r.c; z.id = us::newId(); z.start += b - a; nz.push_back({ r.l->target, z }); }
+        picked.clear(); for (auto& z : nc) { doc.p.clips.push_back(z); picked.insert(z.id); } for (auto& z : na) { doc.p.audio.push_back(z); picked.insert(z.id); }
+        for (auto& [t, z] : nz) { laneFor(t).clips.push_back(z); picked.insert(z.id); } doc.commit();
     }
-    void shift(double d) { auto g = chosen(); if (g.empty()) return; double m = 1e18; for (auto& r : g) m = std::min(m, r.start()); d = std::max(-m, d); for (auto& r : g) r.start() += d; doc.commit(); }
-    void setMute(bool v) { for (auto& r : chosen()) r.mute() = v; doc.commit(); }
+    void shift(double d) { auto g = chosen(); auto ga = autoChosen(); if (g.empty() && ga.empty()) return; double m = 1e18; for (auto& r : g) m = std::min(m, r.start()); for (auto& r : ga) m = std::min(m, r.c->start);
+        d = std::max(-m, d); for (auto& r : g) r.start() += d; for (auto& r : ga) r.c->start += d; doc.commit(); }
+    void setMute(bool v) { for (auto& r : chosen()) r.mute() = v; for (auto& r : autoChosen()) r.c->mute = v; doc.commit(); }
     void colour(std::set<std::string> ids, const std::string& col) { for (auto& r : all()) if (ids.count(r.id())) r.color() = col; doc.commit(); }
     // cut a clip in two at a bar position (no commit); returns the new right half's id
     std::string split(const std::string& id, double at) {
@@ -165,7 +185,7 @@ private:
     void insertSpace() {
         auto [a, b] = spaceRange(); const double d = b - a; std::vector<std::string> ids; for (auto& r : all()) ids.push_back(r.id()); for (auto& id : ids) split(id, a);
         for (auto& r : all()) if (r.start() >= a - 1e-6) r.start() += d;
-        for (auto& l : doc.p.autos) for (auto& q : l.pts) if (q.t >= a * doc.p.bar()) q.t += d * doc.p.bar();
+        { std::vector<std::string> az; for (auto& r : autoAll()) az.push_back(r.c->id); for (auto& id : az) autoSplit(id, a); for (auto& r : autoAll()) if (r.c->start >= a - 1e-6) r.c->start += d; }
         for (auto& m : doc.p.markers) if (m.t >= a) m.t += d;
         doc.commit(); toast("Inserted " + fmtBars(d) + " bar" + (d == 1 ? "" : "s") + " of space");
     }
@@ -182,7 +202,9 @@ private:
         doc.p.clips.erase(std::remove_if(doc.p.clips.begin(), doc.p.clips.end(), [&](auto& c) { return gone.count(c.id) > 0; }), doc.p.clips.end());
         doc.p.audio.erase(std::remove_if(doc.p.audio.begin(), doc.p.audio.end(), [&](auto& c) { return gone.count(c.id) > 0; }), doc.p.audio.end());
         const double B = doc.p.bar();
-        for (auto& l : doc.p.autos) { l.pts.erase(std::remove_if(l.pts.begin(), l.pts.end(), [&](auto& q) { return q.t >= a * B && q.t < b * B; }), l.pts.end()); for (auto& q : l.pts) if (q.t >= b * B) q.t -= d * B; if (l.pts.empty()) l.pts.push_back({ 0, 0 }); }
+        juce::ignoreUnused(B);
+        { std::vector<std::string> az; for (auto& r : autoAll()) az.push_back(r.c->id); for (auto& id : az) { const auto right = autoSplit(id, a); autoSplit(right.empty() ? id : right, b); }
+          for (auto& l : doc.p.autos) { l.clips.erase(std::remove_if(l.clips.begin(), l.clips.end(), [&](auto& c) { return c.start >= a - 1e-6 && c.start + c.len <= b + 1e-6; }), l.clips.end()); for (auto& c : l.clips) if (c.start >= b - 1e-6) c.start -= d; } }
         doc.p.markers.erase(std::remove_if(doc.p.markers.begin(), doc.p.markers.end(), [&](auto& m) { return m.t >= a && m.t < b; }), doc.p.markers.end()); for (auto& m : doc.p.markers) if (m.t >= b) m.t -= d;
         picked.clear(); doc.commit(); toast("Deleted " + fmtBars(d) + " bar" + (d == 1 ? "" : "s") + " of space");
     }
@@ -194,18 +216,20 @@ private:
         doc.commit();
     }
     void copy() {
-        auto g = chosen(); if (g.empty()) return; double a = 1e18; for (auto& r : g) a = std::min(a, r.start()); clipboard().clear();
+        auto g = chosen(); auto ga = autoChosen(); if (g.empty() && ga.empty()) return; double a = 1e18; for (auto& r : g) a = std::min(a, r.start()); for (auto& r : ga) a = std::min(a, r.c->start); clipboard().clear();
         for (auto& r : g) { ClipCopy cc; cc.audio = r.a != nullptr; if (r.c) { cc.c = *r.c; cc.c.start -= a; } else { cc.a = *r.a; cc.a.start -= a; } clipboard().push_back(cc); }
-        toast("Copied " + juce::String((int)g.size()) + " clip" + (g.size() == 1 ? "" : "s"));
+        for (auto& r : ga) { ClipCopy cc; cc.isAuto = true; cc.ac = *r.c; cc.ac.start -= a; cc.target = r.l->target; clipboard().push_back(cc); }
+        const int n = (int)(g.size() + ga.size()); toast("Copied " + juce::String(n) + " clip" + (n == 1 ? "" : "s"));
     }
     void paste() {
         if (clipboard().empty()) return; picked.clear();
-        for (auto& cc : clipboard()) { if (cc.audio) { us::AudioClip z = cc.a; z.id = us::newId(); z.start += doc.songStart; doc.p.audio.push_back(z); picked.insert(z.id); } else { us::Clip z = cc.c; z.id = us::newId(); z.start += doc.songStart; doc.p.clips.push_back(z); picked.insert(z.id); } }
+        for (auto& cc : clipboard()) { if (cc.isAuto) { us::AutoClip z = cc.ac; z.id = us::newId(); z.start += doc.songStart; laneFor(cc.target).clips.push_back(z); picked.insert(z.id); } else if (cc.audio) { us::AudioClip z = cc.a; z.id = us::newId(); z.start += doc.songStart; doc.p.audio.push_back(z); picked.insert(z.id); } else { us::Clip z = cc.c; z.id = us::newId(); z.start += doc.songStart; doc.p.clips.push_back(z); picked.insert(z.id); } }
         doc.commit();
     }
     void group() { auto g = chosen(); if (g.size() < 2) { toast("Select two or more clips to group"); return; } const auto id = us::newId(); for (auto& r : g) r.group() = id; doc.commit(); toast("Grouped: selecting one selects all of them"); }
     void ungroup() { for (auto& r : chosen()) r.group().clear(); doc.commit(); }
     void selectWhere(std::function<bool(Ref&)> f) { picked.clear(); for (auto& r : all()) if (f(r)) picked.insert(r.id()); tl.repaint(); }
+    void selectAll() { selectWhere([](Ref&) { return true; }); for (auto& a : autoAll()) picked.insert(a.c->id); tl.repaint(); }
     void bySource() {
         auto g = chosen(); if (g.empty()) return; std::set<std::string> pats, smps; for (auto& r : g) { if (r.c) pats.insert(r.c->pat); else smps.insert(r.a->sample); }
         selectWhere([&](Ref& r) { return r.c ? pats.count(r.c->pat) > 0 : smps.count(r.a->sample) > 0; });
@@ -266,8 +290,8 @@ private:
         Menu t; t.item("Quick quantize clip starts", [this] { quantStarts(); }, true, false, "Shift+Q"); t.item("Render armed mixer buses to WAV", [] { if (renderArmed()) renderArmed()(); }, true, false, "Alt+R in the Mixer"); m.sub("Tools", t);
         Menu s; for (auto& [val, l] : snaps()) { const double vv = val; s.item(l, [this, vv] { doc.setp("songSnap", vv); sync(); }, true, std::abs(songSnap() - val) < 1e-9); } m.sub("Snap", s);
         Menu se;
-        se.item("Deselect", [this] { selectWhere([](Ref&) { return false; }); }); se.item("Select all", [this] { selectWhere([](Ref&) { return true; }); }, true, false, "Ctrl+A");
-        se.item("Select by source", [this] { bySource(); }, n > 0, false, "Shift+C"); se.item("Select muted", [this] { selectWhere([](Ref& r) { return r.mute(); }); });
+        se.item("Deselect", [this] { selectWhere([](Ref&) { return false; }); }); se.item("Select all", [this] { selectAll(); }, true, false, "Ctrl+A");
+        se.item("Select by source", [this] { bySource(); }, n > 0, false, "Shift+C"); se.item("Select muted", [this] { selectWhere([](Ref& r) { return r.mute(); }); for (auto& a : autoAll()) if (a.c->mute) picked.insert(a.c->id); });
         se.item("Invert selection", [this] { auto was = picked; selectWhere([was](Ref& r) { return !was.count(r.id()); }); });
         se.item("Select time around selection", [this] { auto gg = chosen(); double a = 1e18, b = 0; for (auto& r : gg) { a = std::min(a, r.start()); b = std::max(b, r.start() + r.len()); } songSel = std::make_pair(a, b); tl.repaint(); }, n > 0);
         m.sub("Select", se);
@@ -304,8 +328,20 @@ private:
         m.sep(); m.item("Delete", [this, ids] { drop(ids); });
         m.show(atMouse());
     }
+    void autoClipMenu(const std::string& id) {
+        ARef a = autoById(id); if (!a) return; auto tg = doc.target(a.l->target);
+        const auto ids = picked.count(id) ? picked : std::set<std::string>{ id }; const bool m0 = a.c->mute;
+        Menu m; m.head(u8("Automation · ") + (tg ? tg->label : juce::String("clip")));
+        m.item(m0 ? "Unmute" : "Mute", [this, ids, m0] { for (auto& r : autoAll()) if (ids.count(r.c->id)) r.c->mute = !m0; for (auto& r : all()) if (ids.count(r.id())) r.mute() = !m0; doc.commit(); });
+        m.item("Cut", [this, ids] { picked = ids; copy(); drop(ids); }, true, false, "Ctrl+X"); m.item("Copy", [this, ids] { picked = ids; copy(); }, true, false, "Ctrl+C");
+        m.item("Duplicate", [this, ids] { picked = ids; duplicate(); }, true, false, "Ctrl+B");
+        m.item("Flatten this clip to the current value", [this, id] { if (ARef r = autoById(id)) if (auto t = doc.target(r.l->target)) { r.c->pts = { { 0, t->get() } }; doc.commit(); } }, tg.has_value());
+        m.item("Select all clips in this lane", [this, lid = a.l->id] { picked.clear(); for (auto& r : autoAll()) if (r.l->id == lid) picked.insert(r.c->id); tl.repaint(); });
+        m.sep(); m.item("Delete", [this, ids] { drop(ids); }, true, false, "Del");
+        m.show(atMouse());
+    }
     void autoMenu() {
-        auto& P = doc.p; auto add = [this](const std::string& target, double v) { if (!doc.lane(target)) { us::AutoLane l; l.id = us::newId(); l.target = target; l.pts.push_back({ 0, v }); doc.p.autos.push_back(l); } doc.commit(); };
+        auto& P = doc.p; auto add = [this](const std::string& target, double v) { if (!doc.lane(target)) doc.p.autos.push_back(us::AutoLane::make(target, v, doc.p.songBars())); doc.commit(); };
         Menu m; m.head("Mixer buses");
         for (auto& b : P.buses) { const auto id = b.id; const double vol = b.vol, pan = b.pan;
             m.item(doc.busLabel(b.id) + u8(" · ") + juce::String(b.name) + " level", [add, id, vol] { add("bus:" + id + ":vol", vol); });
@@ -411,7 +447,7 @@ private:
         SongView* o = nullptr; double sx = 0, sy = 0;
         struct Drag {
             std::string type; float x0 = 0, y0 = 0; std::set<std::string> base, done; std::map<std::string, std::tuple<double, int, double>> orig; std::string id; bool resize = false, moved = false, muteTo = false;
-            double minS = 0; int minT = 0, maxT = 0; double off0 = 0, a0 = 0; int track = 0; double x0b = 0, len = 0; std::vector<std::string> made; std::string pat, src, col; size_t lane = 0; int pt = -1;
+            double minS = 0; int minT = 0, maxT = 0; double off0 = 0, a0 = 0; int track = 0; double x0b = 0, len = 0; std::vector<std::string> made; std::string pat, src, col; size_t lane = 0; int pt = -1; std::map<std::string, double> aorig; bool anchorAuto = false;
             float sx0 = 0, sy0 = 0;   // "pan": the scroll position when the wheel-click drag began
         };
         std::optional<Drag> drag; juce::Rectangle<float> boxR;
@@ -431,6 +467,14 @@ private:
         float yOfTrack(int t) const { return (float)(RUL + t * o->TH - sy); }
         float lanesTop() const { return (float)(RUL + o->doc.p.tracks * o->TH - sy); }
         juce::Rectangle<float> clipRect(Ref& r) const { return { xOf(r.start()), yOfTrack(r.track()) + 2, std::max(4.f, (float)(r.len() * o->bw) - 2), o->TH - 4 }; }
+        float laneY(size_t i) const { return lanesTop() + (float)i * AH; }
+        juce::Rectangle<float> autoRect(size_t i, const us::AutoClip& c) const { return { xOf(c.start), laneY(i) + 2, std::max(4.f, (float)(c.len * o->bw) - 2), AH - 4 }; }
+        static constexpr float AHEAD = 13;   // the top strip of an automation clip: drag it to move the clip
+        ARef autoClipAt(float x, float y) {
+            if (y < lanesTop() || !o->doc.pb("songAutos", true)) return {}; const size_t i = (size_t)((y - lanesTop()) / AH); if (i >= o->doc.p.autos.size()) return {};
+            auto& l = o->doc.p.autos[i]; for (auto it = l.clips.rbegin(); it != l.clips.rend(); ++it) if (autoRect(i, *it).contains(x, y)) return { &l, &*it, i };
+            return {};
+        }
         Ref clipAt(float x, float y) {
             if (y < RUL || y >= lanesTop()) return {};
             auto list = o->all(); for (auto it = list.rbegin(); it != list.rend(); ++it) { if (it->c && !o->doc.pattern(it->c->pat)) continue; if (clipRect(*it).contains(x, y)) return *it; }
@@ -467,8 +511,27 @@ private:
                 g.setColour(ACCENT2.withAlpha(0.04f)); g.fillRect(0.f, y0, W, AH); g.setColour(LINE); g.fillRect(0.f, y0, W, 1.f);
                 if (!tg) continue;
                 auto yv = [&](double v) { return y0 + 4 + (float)(1 - (v - tg->min) / (tg->max - tg->min)) * (AH - 8); };
-                if (!l.pts.empty()) { juce::Path pth; pth.startNewSubPath(0, yv(l.pts[0].v)); for (auto& q : l.pts) pth.lineTo(xOf(q.t / P.bar()), yv(q.v)); pth.lineTo(W, yv(l.pts.back().v)); g.setColour(ACCENT2); g.strokePath(pth, juce::PathStrokeType(2)); }
-                for (auto& q : l.pts) { const float x = xOf(q.t / P.bar()), y = yv(q.v); g.setColour(BG2); g.fillEllipse(x - 4.5f, y - 4.5f, 9, 9); g.setColour(ACCENT2); g.drawEllipse(x - 4.5f, y - 4.5f, 9, 9, 2); }
+                const double B = P.bar();
+                { juce::Path held; bool on = false; double v;   // what the lane does between clips, faintly
+                  for (float x = 0; x <= W + 3; x += 3) { if (l.valueAt(barAt(x) * B, B, v)) { if (!on) held.startNewSubPath(x, yv(v)); else held.lineTo(x, yv(v)); on = true; } else on = false; }
+                  g.setColour(ACCENT2.withAlpha(0.3f)); g.strokePath(held, juce::PathStrokeType(1)); }
+                for (auto& c : l.clips) {
+                    auto rc = autoRect(i, c); if (rc.getRight() < 0 || rc.getX() > W) continue; const bool pk = o->picked.count(c.id) > 0; const float a = c.mute ? 0.35f : 1.f;
+                    juce::Path cp; cp.addRoundedRectangle(rc, RAD() * 0.5f); g.saveState(); g.reduceClipRegion(cp);
+                    const juce::Colour cc = c.color.empty() ? PALETTE[(i + 3) % 8] : hex(c.color);
+                    g.setColour(cc.withAlpha(0.16f * a)); g.fillRect(rc); g.setColour(cc.withAlpha(0.55f * a)); g.fillRect(rc.withHeight(AHEAD)); g.setColour(juce::Colours::black.withAlpha(0.15f * a)); g.fillRect(rc.withLeft(rc.getRight() - 6));
+                    juce::Path pth; const float x0 = rc.getX(), x1 = rc.getRight(); pth.startNewSubPath(x0, yv(c.at(0)));
+                    for (auto& q : c.pts) { const float x = xOf(c.start + q.t / B); if (x > x0 && x < x1) pth.lineTo(x, yv(q.v)); }
+                    pth.lineTo(x1, yv(c.at(c.len * B)));
+                    { juce::Path fill = pth; fill.lineTo(x1, rc.getBottom()); fill.lineTo(x0, rc.getBottom()); fill.closeSubPath(); g.setColour(cc.withAlpha(0.22f * a)); g.fillPath(fill); }
+                    g.setColour(cc.withAlpha(a)); g.strokePath(pth, juce::PathStrokeType(2));
+                    { auto hr = rc.withHeight(AHEAD).toNearestInt(); const auto lab = laneLabel(i); if (hr.getX() >= (int)lab.getRight() + 4) {   // the control's name on the strip, as on pattern clips (the lane's own label shows it at the left edge)
+                      g.setColour(TEXT.withAlpha(a)); g.setFont(fontB(FS * 0.66f)); g.drawText(tg->label, hr.reduced(5, 0), juce::Justification::centredLeft, true); } }
+                    for (auto& q : c.pts) { const float x = xOf(c.start + q.t / B), y = yv(q.v); if (x < x0 - 1 || x > x1 + 1) continue; g.setColour(BG2); g.fillEllipse(x - 4.5f, y - 4.5f, 9, 9); g.setColour(cc.withAlpha(a)); g.drawEllipse(x - 4.5f, y - 4.5f, 9, 9, 2); }
+                    if (c.mute) { g.setColour(TEXT.withAlpha(0.7f)); g.setFont(fontB(FS * 0.66f)); g.drawText("muted", rc.withHeight(AHEAD).reduced(5, 0).toNearestInt(), juce::Justification::centredRight, false); }
+                    g.restoreState();
+                    if (pk) { g.setColour(TEXT); g.drawRoundedRectangle(rc.reduced(1), RAD() * 0.5f, 2); }
+                }
                 auto lab = laneLabel(i); g.setColour(BG2); g.fillRoundedRectangle(lab, 9); g.setColour(LINE); g.drawRoundedRectangle(lab, 9, 1); g.setColour(TEXT); g.setFont(fontB(FS * 0.72f)); g.drawText(tg->label, lab.reduced(7, 0), juce::Justification::centredLeft, true);
             }
             if (D.eng.isPlaying() && D.song) { const float x = xOf(D.eng.positionTicks() / P.bar()); g.setColour(ACCENT2); g.fillRect(x, top, 2.f, (float)getHeight()); }
@@ -528,15 +591,17 @@ private:
             if (!o->picked.count(c.id())) o->picked = o->withGroups({ c.id() });
             Drag d; d.type = "move"; d.id = c.id(); d.x0 = x; d.y0 = y; d.resize = x > clipRect(c).getRight() - 10; d.minS = 1e18; d.minT = 1 << 20; d.maxT = 0;
             for (auto& r : o->chosen()) { d.orig[r.id()] = { r.start(), r.track(), r.len() }; d.minS = std::min(d.minS, r.start()); d.minT = std::min(d.minT, r.track()); d.maxT = std::max(d.maxT, r.track()); }
-            drag = d; repaint();
+            for (auto& a : o->autoChosen()) { d.aorig[a.c->id] = a.c->start; d.minS = std::min(d.minS, a.c->start); }
+            d.a0 = c.start(); drag = d; repaint();
         }
         void eraseAt(float x, float y) {
+            if (ARef a = autoClipAt(x, y)) { const auto id = a.c->id; drag->done.insert(id); a.l->clips.erase(std::remove_if(a.l->clips.begin(), a.l->clips.end(), [&](auto& q) { return q.id == id; }), a.l->clips.end()); repaint(); return; }
             Ref c = clipAt(x, y); if (!c || drag->done.count(c.id())) return; for (auto& i : o->withGroups({ c.id() })) drag->done.insert(i);
             auto& P = o->doc.p; auto& dn = drag->done;
             P.clips.erase(std::remove_if(P.clips.begin(), P.clips.end(), [&](auto& q) { return dn.count(q.id) > 0; }), P.clips.end());
             P.audio.erase(std::remove_if(P.audio.begin(), P.audio.end(), [&](auto& q) { return dn.count(q.id) > 0; }), P.audio.end()); repaint();
         }
-        void muteAt(float x, float y) { Ref c = clipAt(x, y); if (c && drag->done.insert(c.id()).second) { c.mute() = drag->muteTo; repaint(); } }
+        void muteAt(float x, float y) { if (ARef a = autoClipAt(x, y)) { if (drag->done.insert(a.c->id).second) { a.c->mute = drag->muteTo; repaint(); } return; } Ref c = clipAt(x, y); if (c && drag->done.insert(c.id()).second) { c.mute() = drag->muteTo; repaint(); } }
         // paint: drag right along a track, copies of the clip under the pointer (or the picked pattern / audio clip) one after another
         void paintDown(const juce::MouseEvent& e, Ref c0) {
             auto& D = o->doc; Drag d; d.type = "paint"; const float x = e.position.x, y = e.position.y;
@@ -557,19 +622,51 @@ private:
             auto& P = o->doc.p; const float y = e.position.y, x = e.position.x; const size_t i = (size_t)((y - lanesTop()) / AH); if (i >= P.autos.size()) return;
             auto& l = P.autos[i]; auto tg = o->doc.target(l.target); if (!tg) return;
             if (laneLabel(i).contains(x, y)) { const auto lid = l.id; Menu m; m.head(tg->label);
-                m.item("Flatten to the current value", [this, lid] { for (auto& a : o->doc.p.autos) if (a.id == lid) if (auto t = o->doc.target(a.target)) a.pts = { { 0, t->get() } }; o->doc.commit(); });
+                m.item("Flatten to the current value (one clip)", [this, lid] { for (auto& a : o->doc.p.autos) if (a.id == lid) if (auto t = o->doc.target(a.target)) a.clips = us::AutoLane::make(a.target, t->get(), o->doc.p.songBars()).clips; o->doc.commit(); });
+                m.item("Select its clips", [this, lid] { o->picked.clear(); for (auto& r : o->autoAll()) if (r.l->id == lid) o->picked.insert(r.c->id); repaint(); });
+                m.item("Mute all its clips", [this, lid] { for (auto& a : o->doc.p.autos) if (a.id == lid) { bool all = true; for (auto& c : a.clips) all &= c.mute; for (auto& c : a.clips) c.mute = !all; } o->doc.commit(); });
                 m.item("Delete lane", [this, lid] { auto& A = o->doc.p.autos; A.erase(std::remove_if(A.begin(), A.end(), [&](auto& a) { return a.id == lid; }), A.end()); o->doc.commit(); });
                 m.show(atMouse()); return; }
-            const float y0 = lanesTop() + i * AH; int hit = -1;
-            for (size_t k = 0; k < l.pts.size(); k++) { const float px = xOf(l.pts[k].t / P.bar()), py = y0 + 4 + (float)(1 - (l.pts[k].v - tg->min) / (tg->max - tg->min)) * (AH - 8); if (std::hypot(px - x, py - y) < 7) hit = (int)k; }
-            if (e.mods.isPopupMenu() || touchMenu()) { if (hit >= 0 && l.pts.size() > 1) { l.pts.erase(l.pts.begin() + hit); o->doc.commit(); } return; }
-            Drag d; d.type = "auto"; d.lane = i; d.pt = hit;
-            if (hit < 0) { const auto np = autoAt(e, i, *tg); l.pts.push_back(np); std::sort(l.pts.begin(), l.pts.end(), [](auto& a, auto& b) { return a.t < b.t; }); for (size_t k = 0; k < l.pts.size(); k++) if (l.pts[k].t == np.t && l.pts[k].v == np.v) d.pt = (int)k; }
+            const float y0 = laneY(i); const double B = P.bar(); const auto& tool = o->tool; const bool right = e.mods.isPopupMenu() || touchMenu();
+            ARef a = autoClipAt(x, y); int hit = -1;
+            if (a) for (size_t k = 0; k < a.c->pts.size(); k++) { const float px = xOf(a.c->start + a.c->pts[k].t / B), py = y0 + 4 + (float)(1 - (a.c->pts[k].v - tg->min) / (tg->max - tg->min)) * (AH - 8); if (std::hypot(px - x, py - y) < 7) hit = (int)k; }
+            if (tool == "zoom") { o->zoom(right ? 1 / 1.5 : 1.5, x); return; }
+            if (right) {
+                if (hit >= 0 && a.c->pts.size() > 1 && tool != "select") { a.c->pts.erase(a.c->pts.begin() + hit); o->doc.commit(); return; }
+                if (a) o->autoClipMenu(a.c->id); return;
+            }
+            if (tool == "play") { o->playFrom(std::max(0.0, o->snap(barAt(x), e.mods.isAltDown(), true))); return; }
+            if (tool == "erase") { Drag d; d.type = "erase"; drag = d; eraseAt(x, y); return; }
+            if (tool == "mute") { if (!a) return; Drag d; d.type = "mute"; d.muteTo = !a.c->mute; drag = d; muteAt(x, y); return; }
+            if (tool == "slice") { if (a && !o->autoSplit(a.c->id, o->snap(barAt(x), e.mods.isAltDown())).empty()) o->doc.commit(); return; }
+            const bool mod = e.mods.isCtrlDown() || e.mods.isCommandDown();
+            if (!a) {
+                if (tool == "select" || mod) { Drag d; d.type = "box"; d.x0 = x; d.y0 = y; if (e.mods.isShiftDown()) d.base = o->picked; drag = d; return; }
+                if (!o->picked.empty()) { o->picked.clear(); repaint(); return; }
+                // a new automation clip, starting at the lane's value there
+                const double st = std::max(0.0, o->snap(barAt(x), e.mods.isAltDown(), true)); double v; if (!l.valueAt(st * B, B, v)) v = tg->get();
+                us::AutoClip z; z.id = us::newId(); z.start = st; z.len = o->lastAutoLen; z.pts.push_back({ 0, v }); l.clips.push_back(z); o->picked = { z.id }; o->doc.commit(); return;
+            }
+            if (mod) { if (o->picked.count(a.c->id)) o->picked.erase(a.c->id); else o->picked.insert(a.c->id); repaint(); return; }
+            const auto rc = autoRect(i, *a.c);
+            if (hit >= 0 && tool != "select") { Drag d; d.type = "auto"; d.lane = i; d.id = a.c->id; d.pt = hit; drag = d; repaint(); return; }
+            if (x > rc.getRight() - 8) { Drag d; d.type = "aresize"; d.id = a.c->id; d.x0 = x; d.len = a.c->len; drag = d; return; }
+            if (y < rc.getY() + AHEAD || tool == "select" || tool == "slip") {   // move it (with everything else selected)
+                if (!o->picked.count(a.c->id)) o->picked = { a.c->id };
+                Drag d; d.type = "move"; d.id = a.c->id; d.anchorAuto = true; d.x0 = x; d.y0 = y; d.minS = 1e18; d.a0 = a.c->start;
+                for (auto& r : o->chosen()) { d.orig[r.id()] = { r.start(), r.track(), r.len() }; d.minS = std::min(d.minS, r.start()); }
+                for (auto& r : o->autoChosen()) { d.aorig[r.c->id] = r.c->start; d.minS = std::min(d.minS, r.c->start); }
+                drag = d; repaint(); return;
+            }
+            // a new point inside the clip, then drag it
+            const auto np = autoAt(e, *a.c, *tg); a.c->pts.push_back(np); a.c->sortPts();
+            Drag d; d.type = "auto"; d.lane = i; d.id = a.c->id; for (size_t k = 0; k < a.c->pts.size(); k++) if (a.c->pts[k].t == np.t && a.c->pts[k].v == np.v) d.pt = (int)k;
             drag = d; repaint();
         }
-        us::AutoPt autoAt(const juce::MouseEvent& e, size_t i, const Doc::Target& tg) {
-            const float y0 = lanesTop() + i * AH;
-            return { std::max(0.0, std::round(o->snap(barAt(e.position.x), e.mods.isAltDown()) * o->doc.p.bar())), juce::jlimit(tg.min, tg.max, tg.min + (1 - (e.position.y - y0 - 4) / (AH - 8)) * (tg.max - tg.min)) };
+        us::AutoPt autoAt(const juce::MouseEvent& e, const us::AutoClip& c, const Doc::Target& tg) {
+            ARef a = o->autoById(c.id); const float y0 = laneY(a ? a.lane : 0); const double B = o->doc.p.bar();
+            const double t = juce::jlimit(0.0, c.len * B, std::round(o->snap(barAt(e.position.x), e.mods.isAltDown()) * B) - c.start * B);
+            return { t, juce::jlimit(tg.min, tg.max, tg.min + (1 - (e.position.y - y0 - 4) / (AH - 8)) * (tg.max - tg.min)) };
         }
         void mouseDrag(const juce::MouseEvent& e) override {
             if (!drag) return; auto& d = *drag; auto& D = o->doc; const float x = e.position.x, y = e.position.y;
@@ -587,26 +684,32 @@ private:
                 if (d.type == "empty") { if (e.getDistanceFromDragStart() < 5) return; d.type = "box"; }
                 boxR = juce::Rectangle<float>(juce::Point<float>(d.x0, d.y0), e.position); o->picked = d.base;
                 for (auto& r : o->all()) if (clipRect(r).intersects(boxR)) o->picked.insert(r.id());
+                if (o->doc.pb("songAutos", true)) for (auto& a : o->autoAll()) if (autoRect(a.lane, *a.c).intersects(boxR)) o->picked.insert(a.c->id);
             }
             else if (d.type == "move") {
-                Ref c = o->ref(d.id); if (!c) return; const double dx = (x - d.x0) / o->bw; const int dt = juce::jlimit(-d.minT, D.p.tracks - 1 - d.maxT, (int)std::round((y - d.y0) / o->TH));
-                auto [s0, t0, l0] = d.orig[d.id]; juce::ignoreUnused(t0);
-                if (d.resize) {
+                Ref c = o->ref(d.id); if (!c && !d.anchorAuto) return; const double dx = (x - d.x0) / o->bw; const int dt = d.anchorAuto ? 0 : juce::jlimit(-d.minT, D.p.tracks - 1 - d.maxT, (int)std::round((y - d.y0) / o->TH));
+                const double s0 = d.a0; const double l0 = c ? std::get<2>(d.orig[d.id]) : 0;
+                if (d.resize && c) {
                     const double s = o->songSnap() > 0 && !e.mods.isAltDown() ? o->songSnap() : 1.0 / 16; double mx = 1e18;
                     if (c.a) if (auto smp = D.bank.get(c.a->sample)) mx = (smp->seconds() - c.a->off) * o->ratio(*c.a) / o->barSec();
                     c.len() = juce::jlimit(std::min(s, mx), mx, o->snap(s0 + l0 + dx, e.mods.isAltDown()) - s0); d.moved |= c.len() != l0;
                 } else {
                     const double dd = std::max(-d.minS, o->snap(s0 + dx, e.mods.isAltDown()) - s0);
                     for (auto& [id, q] : d.orig) { Ref r = o->ref(id); if (r) { r.start() = std::get<0>(q) + dd; r.track() = std::get<1>(q) + dt; } }
+                    for (auto& [id, st] : d.aorig) if (ARef r = o->autoById(id)) r.c->start = st + dd;
                     d.moved |= dd != 0 || dt != 0;
                 }
                 D.live();
             }
             else if (d.type == "auto") {
-                auto& l = D.p.autos[d.lane]; auto tg = D.target(l.target); if (!tg || d.pt < 0 || d.pt >= (int)l.pts.size()) return;
-                l.pts[(size_t)d.pt] = autoAt(e, d.lane, *tg); const auto keep = l.pts[(size_t)d.pt];
-                std::sort(l.pts.begin(), l.pts.end(), [](auto& a, auto& b) { return a.t < b.t; }); for (size_t k = 0; k < l.pts.size(); k++) if (l.pts[k].t == keep.t && l.pts[k].v == keep.v) d.pt = (int)k;
+                ARef a = o->autoById(d.id); if (!a) return; auto tg = D.target(a.l->target); auto& pts = a.c->pts; if (!tg || d.pt < 0 || d.pt >= (int)pts.size()) return;
+                pts[(size_t)d.pt] = autoAt(e, *a.c, *tg); const auto keep = pts[(size_t)d.pt];
+                a.c->sortPts(); for (size_t k = 0; k < pts.size(); k++) if (pts[k].t == keep.t && pts[k].v == keep.v) d.pt = (int)k;
                 D.live();
+            }
+            else if (d.type == "aresize") {
+                ARef a = o->autoById(d.id); if (!a) return; const double s = o->songSnap() > 0 && !e.mods.isAltDown() ? o->songSnap() : 1.0 / 16;
+                a.c->len = std::max(s, o->snap(a.c->start + d.len + (x - d.x0) / o->bw, e.mods.isAltDown()) - a.c->start); d.moved |= a.c->len != d.len; D.live();
             }
             repaint();
         }
@@ -625,8 +728,9 @@ private:
             else if (d.type == "box") boxR = {};
             else if (d.type == "erase") { if (!d.done.empty()) { for (auto& i : d.done) o->picked.erase(i); D.commit(); } }
             else if (d.type == "mute" || d.type == "slip" || d.type == "auto") D.commit();
+            else if (d.type == "aresize") { if (d.moved) { if (ARef a = o->autoById(d.id)) o->lastAutoLen = a.c->len; D.commit(); } }
             else if (d.type == "paint") { if (!d.made.empty()) D.commit(); }
-            else if (d.type == "move") { if (d.moved) D.commit(); else { Ref c = o->ref(d.id); if (c && c.c && D.pat != c.c->pat) D.selectPattern(c.c->pat); } }
+            else if (d.type == "move") { if (d.moved) D.commit(); else if (!d.anchorAuto) { Ref c = o->ref(d.id); if (c && c.c && D.pat != c.c->pat) D.selectPattern(c.c->pat); } }
             repaint();
         }
         void markerMenu(const std::string& id) {
@@ -637,6 +741,9 @@ private:
             mm.show(atMouse());
         }
         void mouseMove(const juce::MouseEvent& e) override {
+            if (ARef a = autoClipAt(e.position.x, e.position.y)) { const auto rc = autoRect(a.lane, *a.c); const auto& t = o->tool;
+                setMouseCursor(t == "erase" || t == "slice" ? juce::MouseCursor::CrosshairCursor : t == "mute" ? juce::MouseCursor::PointingHandCursor : e.position.x > rc.getRight() - 8 ? juce::MouseCursor::LeftRightResizeCursor
+                    : e.position.y < rc.getY() + AHEAD || t == "select" ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor); return; }
             Ref c = clipAt(e.position.x, e.position.y); const auto& t = o->tool;
             setMouseCursor(t == "erase" || t == "slice" ? juce::MouseCursor::CrosshairCursor : t == "slip" && c ? juce::MouseCursor::LeftRightResizeCursor : t == "mute" && c ? juce::MouseCursor::PointingHandCursor
                 : c && e.position.x > clipRect(c).getRight() - 10 ? juce::MouseCursor::LeftRightResizeCursor : c ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
@@ -652,7 +759,7 @@ private:
             const juce::String id = k.getKeyCode() == juce::KeyPress::backspaceKey ? juce::String("song.del") : actionFor(k, "song"); if (id.isEmpty()) return false;
             if (id.startsWith("song.t.")) { const auto t = id.substring(7).toStdString(); for (int i = 0; i < 9; i++) if (t == TOOLS[i]) { o->tools.set(i); o->tool = t; } return true; }
             if (id == "song.del") { if (!o->picked.empty()) o->drop(o->picked); }
-            else if (id == "song.all") o->selectWhere([](Ref&) { return true; });
+            else if (id == "song.all") o->selectAll();
             else if (id == "song.none") { o->picked.clear(); o->songSel.reset(); repaint(); }
             else if (id == "song.dup") o->duplicate(); else if (id == "song.source") o->bySource(); else if (id == "song.group") o->group(); else if (id == "song.ungroup") o->ungroup();
             else if (id == "song.insert") o->insertSpace(); else if (id == "song.space") o->deleteSpace(); else if (id == "song.quant") o->quantStarts(); else if (id == "song.marker") o->addMarker();
@@ -665,7 +772,7 @@ private:
 
     void sync() {
         ensureArrs();
-        for (auto it = picked.begin(); it != picked.end();) it = ref(*it) ? std::next(it) : picked.erase(it);
+        for (auto it = picked.begin(); it != picked.end();) it = ref(*it) || autoById(*it) ? std::next(it) : picked.erase(it);
         if (!srcAudio.empty() && !audioSource(srcAudio)) srcAudio.clear();
         { auto s = snaps(); for (size_t k = 0; k < s.size(); k++) if (std::abs(s[k].first - songSnap()) < 1e-9) snapBox.setSelectedItemIndex((int)k, juce::dontSendNotification); }
         arrBox.clear(juce::dontSendNotification); int i = 1; for (auto& a : doc.p.arrs) arrBox.addItem(juce::String(a.name), i++);
