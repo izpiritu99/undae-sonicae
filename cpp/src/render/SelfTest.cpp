@@ -10,6 +10,7 @@
 #include "engine/Effects.h"
 #include "engine/Voices.h"
 #include "engine/Instruments.h"
+#include "app/Grow.h"
 #include "engine/Writer.h"
 #include "engine/Album.h"
 #include "app/Actions.h"
@@ -790,6 +791,13 @@ int main(int argc, char** argv) {
             auto c = engCh("goo"); auto a = render(c, 60, 0.1); auto c2 = c; c2.inst.p.set("listenx", 0.75); c2.inst.p.set("listeny", 0.75); auto b = render(c2, 60, 0.1);
             double diff = 0; for (int i = 0; i < N; i++) diff += std::abs(a.first[(size_t)i] - b.first[(size_t)i]);
             check(finite(a.first) && finite(b.first) && rmsDb(a.first, 0.0, 0.2) > -40 && rmsDb(b.first, 0.0, 0.2) > -45 && diff > 50, "Goo drums: a hit at the top-left corner " + std::to_string(rmsDb(a.first, 0.0, 0.2)) + " dB, at the bottom-right " + std::to_string(rmsDb(b.first, 0.0, 0.2)) + " dB, different blends");
+        }
+        {   // Grow: breeding from the default synth towards a different patch's sound gets closer to it
+            juce::Random rr(77); us::SynthP tgt = ui::defSynth(); ui::mutate(tgt, 1.0, rr); ui::mutate(tgt, 1.0, rr);
+            auto x = ui::renderPatch(tgt, 48, 22050, 0.8, 0.5); us::Sample smp; smp.sr = 22050; smp.ch = { x };
+            const auto seed = ui::defSynth(); const double d0 = ui::printDistance(ui::fingerprint(ui::renderPatch(seed, 48, 22050, 0.8, 0.5), 22050), ui::fingerprint(x, 22050));
+            const auto t0 = juce::Time::getMillisecondCounterHiRes(); auto res = ui::growTowards(seed, smp, {}, nullptr, 8, 12); const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000;
+            check(res.second < d0 * 0.7, "Grow towards a sound: distance " + std::to_string(d0) + " from the default patch, " + std::to_string(res.second) + " after breeding (" + std::to_string(secs) + " s)");
         }
         // INSTRUMENT CHECKS
     }

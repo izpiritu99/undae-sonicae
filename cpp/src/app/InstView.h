@@ -5,6 +5,7 @@
 #pragma once
 #include <complex>
 #include "Cards.h"
+#include "Grow.h"
 #include "Doc.h"
 #include "ModView.h"
 #include "PlugUI.h"
@@ -325,12 +326,47 @@ private:
         std::sort(hits.begin(), hits.end()); const double m = hits[hits.size() / 2]; c->root = (int)std::round(m); c->fine = std::round((c->root - m) * 100); doc.commit();
         toast("Root set to " + juce::MidiMessage::getMidiNoteName(c->root, true, true, 4) + " (" + (c->fine >= 0 ? "+" : "") + juce::String((int)c->fine) + " cents)");
     }
+    // Grow: eight mutated branches of the patch to try, or a search that breeds patches towards a sound
+    std::vector<us::SynthP> branches; us::SynthP growSeed; std::string growChan, growTarget; double growAmt = 0.35; bool growing = false; juce::Random growRnd;
+    void audition() { if (auto* c = ch()) { doc.eng.noteOn(c->id, 60, 0.85); juce::Timer::callAfterDelay(550, [this, id = c->id] { doc.eng.noteOff(id, 60); }); } }
+    void growUI() {
+        auto& G = cv.grid; auto* c = ch(); const std::string id = c->id;
+        G.card("Grow");
+        G.knob("Mutation", 0.05, 1, 0.35, growAmt, [this](double v) { growAmt = v; }, [] {}, false, [](double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; });
+        auto* gb = new Btn("Grow 8 branches"); gb->sm = true; gb->setTooltip("Make eight variations of this patch (the seed); click one to hear and use it");
+        gb->onClick = [this, id] { if (!sp()) return; if (growChan != id || branches.empty()) growSeed = *sp(); growChan = id; branches.clear();
+            for (int i = 0; i < 8; i++) { us::SynthP x = *sp(); mutate(x, growAmt, growRnd); branches.push_back(x); }
+            juce::MessageManager::callAsync([sp = juce::Component::SafePointer<InstView>(this)] { if (sp) sp->rebuild(); }); };
+        G.add(gb, gb->idealWidth(), CTL());
+        if (growChan == id && !branches.empty()) {
+            for (size_t i = 0; i < branches.size(); i++) { auto* b = new Btn(juce::String((int)i + 1)); b->sm = true; b->setTooltip("Branch " + juce::String((int)i + 1) + ": play it and use it (Grow again to branch from here)");
+                b->onClick = [this, i] { if (sp() && i < branches.size()) { *sp() = branches[i]; doc.commit(); audition(); } }; G.add(b, CTL(), CTL()); }
+            auto* back = new Btn("Back to the seed"); back->sm = true; back->onClick = [this] { if (sp()) { *sp() = growSeed; doc.commit(); audition(); } }; G.add(back, back->idealWidth(), CTL());
+        }
+        Opts so = { { "", u8("— a sound to grow towards —") } }; for (auto& sm : doc.bank.imported()) so.push_back({ juce::String(sm->id), u8("★ ") + juce::String(sm->name) }); for (auto& sm : doc.bank.kit()) so.push_back({ juce::String(sm->id), juce::String(sm->name) });
+        auto* tp = new Pick({}, so, juce::String(growTarget)); tp->onPick = [this](const juce::String& v) { growTarget = v.toStdString(); }; tp->previewWith([this](const juce::String& v) { if (v.isNotEmpty()) doc.eng.previewSample(v.toStdString()); }); G.add(tp, 220, Pick::height());
+        auto* gt = new Btn(growing ? u8("Growing…") : u8("Grow towards it")); gt->sm = true; gt->setEnabled(!growing);
+        gt->setTooltip("Breed synth patches until one sounds like the chosen sound (a few seconds); Undo or Back to the seed returns");
+        gt->onClick = [this, id] {
+            auto smp = doc.bank.get(growTarget); if (!smp || !sp()) { toast("Choose a sound to grow towards first"); return; }
+            growing = true; growSeed = *sp(); growChan = id; branches.clear(); const us::SynthP seed = *sp(); toast(u8("Growing a patch towards ") + juce::String(smp->name) + u8("…"));
+            juce::Thread::launch([sp = juce::Component::SafePointer<InstView>(this), seed, smp, id] {
+                auto res = growTowards(seed, *smp, {});
+                juce::MessageManager::callAsync([sp, res, id] { if (!sp) return; sp->growing = false;
+                    for (auto& x : sp->doc.p.channels) if (x.id == id && x.synth) *x.synth = res.first;
+                    sp->doc.commit(); sp->audition(); toast("Grown: the closest patch found is now on this channel (Back to the seed returns)"); }); });
+            rebuild();
+        };
+        G.add(gt, gt->idealWidth(), CTL());
+        G.note(u8("Grow 8 branches makes variations of this patch; keep the one you like and grow again from it. Grow towards it breeds patches until one comes close to a sound you choose."));
+    }
     void synthUI() {
         auto& G = cv.grid; G.minCol = 290; auto S = [this]() -> us::SynthP& { return *sp(); }; auto& s = S();
         G.card("Preset");
         Opts po = { { "", u8("— choose —") } }; for (auto& [n, f] : synthPresets()) po.push_back({ n, n });
         auto* p = new Pick({}, po, ""); p->onPick = [this](const juce::String& name) { for (auto& [n, f] : synthPresets()) if (name == n) { us::SynthP x = defSynth(); f(x); *sp() = x; doc.commit(); toast("Loaded " + name); } }; G.add(p, 170, Pick::height());
         G.note("Changes apply to the next note; filter cutoff, resonance and macros respond while a note is held.");
+        growUI();
         G.card("Macros");
         for (int i = 0; i < 4; i++) G.knob("Macro " + juce::String(i + 1), 0, 1, 0, s.macro[i], live([S, i](double v) { S().macro[i] = v; }), done(), false, pct);
         G.note(u8("Four performance knobs. Pick “Macro 1-4” as a source in the matrix and one knob can sweep several things at once."));
