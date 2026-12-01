@@ -1704,7 +1704,266 @@ public:
     }
 };
 
+// Tape mangler: a tape machine that is meant to be broken. The read head wanders (slow random wow, flutter whose depth
+// itself wanders), and now and then the transport dives and recovers (a pitch sag and swoop). "Chew" brings
+// drop-outs: the level falls away for a moment and the highs go dull as if the tape were creased. "Digital" brings
+// bursts of a failing converter: sample-and-hold with few bits, and short stuck repeats of the last few tens of ms.
+// "Often" sets how many of these accidents happen; every one is random, so no two passes sound the same.
+class TapeMangle : public Effect {
+    DelayLine dl, dr; Rng rng{ 0x7A9E }; Biquad2 tone;
+    double warble = 0.4, flutter = 0.3, chew = 0.3, digital = 0.2, often = 0.5, drive = 0.3; WetDry m;
+    double wow = 0, wowTgt = 0, flPh = 0, flAmp = 0.5, flAmpTgt = 0.5, dive = 0, diveTgt = 0; int64_t diveLeft = 0;
+    double gain = 1, gainTgt = 1, lpL = 0, lpR = 0, dull = 0; int64_t dropLeft = 0;
+    int64_t crushLeft = 0; int holdN = 1, holdC = 0; double bitsK = 1, hL = 0, hR = 0;
+    int64_t stutLeft = 0, stutEl = 0; double stutLen = 0, stutD0 = 0;
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); dl.init((size_t)(s * 1.2)); dr.init((size_t)(s * 1.2)); tone.setType(FilterType::Lowpass); }
+    void set(const FxSlot& f) override {
+        warble = f.num("warble", 0.4); flutter = f.num("flutter", 0.3); chew = f.num("chew", 0.3); digital = f.num("digital", 0.2); often = f.num("often", 0.5); drive = f.num("drive", 0.3);
+        tone.set(sr, std::min(f.num("tone", 9000), sr * 0.45), 0.707, 0); m.mix(f.num("mix", 1));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        const double perS = (0.3 + often * 3.5) / sr;   // accidents per sample, before each kind's own amount
+        for (int i = 0; i < n; i++) {
+            const float inL = L[i], inR = R[i]; dl.push(inL); dr.push(inR);
+            // the transport: wow wanders to new random targets, flutter's depth wanders too
+            if (rng.next() < 1.2 / sr) wowTgt = rng.bi();
+            wow += (wowTgt - wow) * (3.0 / sr);
+            if (rng.next() < 2.0 / sr) flAmpTgt = 0.2 + rng.next() * 0.8;
+            flAmp += (flAmpTgt - flAmp) * (8.0 / sr); flPh += (7 + 5 * (0.5 + 0.5 * wow)) / sr; flPh -= std::floor(flPh);
+            if (diveLeft <= 0 && rng.next() < perS * warble) { diveTgt = -(0.3 + rng.next() * 0.7); diveLeft = (int64_t)((0.06 + rng.next() * 0.35) * sr); }
+            if (diveLeft > 0) diveLeft--; dive += ((diveLeft > 0 ? diveTgt : 0.0) - dive) * (25.0 / sr);
+            double d = sr * (0.03 + warble * 0.006 * wow + flutter * 0.0007 * flAmp * std::sin(2 * PI * flPh) - warble * 0.022 * dive);
+            // stuck repeats: the read point holds a fixed stretch of tape and loops it
+            if (stutLeft <= 0 && rng.next() < perS * digital * 0.6) { stutLen = (0.02 + rng.next() * 0.07) * sr; stutLeft = (int64_t)(stutLen * (2 + (int)(rng.next() * 4))); stutEl = 0; stutD0 = d; }
+            if (stutLeft > 0) { d = stutD0 + (double)stutEl - std::fmod((double)stutEl, stutLen); stutEl++; stutLeft--; }
+            d = std::max(2.0, d);
+            double l = dl.read(d), r = dr.read(d + flutter * 0.00025 * sr * flAmp);
+            // drop-outs and creases: level falls, highs go dull
+            if (dropLeft <= 0 && rng.next() < perS * chew) { gainTgt = 0.03 + rng.next() * 0.5; dropLeft = (int64_t)((0.01 + rng.next() * 0.12) * sr); }
+            if (dropLeft > 0) dropLeft--; else gainTgt = 1;
+            gain += (gainTgt - gain) * (200.0 / sr); dull += ((dropLeft > 0 ? 1.0 : 0.0) * chew - dull) * (60.0 / sr);
+            const double a = 0.02 + 0.98 * (1 - dull) * (1 - chew * 0.35); lpL += (l - lpL) * a; lpR += (r - lpR) * a; l = lpL * gain; r = lpR * gain;
+            // a failing converter: held samples, few bits
+            if (crushLeft <= 0 && rng.next() < perS * digital) { crushLeft = (int64_t)((0.03 + rng.next() * 0.25) * sr); holdN = 2 + (int)(rng.next() * 14); bitsK = std::pow(2.0, 3 + (int)(rng.next() * 5)); }
+            if (crushLeft > 0) { crushLeft--; if (++holdC >= holdN) { holdC = 0; hL = std::round(l * bitsK) / bitsK; hR = std::round(r * bitsK) / bitsK; } l = hL; r = hR; }
+            if (drive > 0.001) { const double k = 1 + drive * 4; l = std::tanh(l * k) / k; r = std::tanh(r * k) / k; }   /* unity for quiet signals */
+            float fl = (float)l, fr = (float)r; tone.tick(fl, fr);
+            L[i] = (float)(inL * m.dry + fl * m.wet); R[i] = (float)(inR * m.dry + fr * m.wet);
+        }
+    }
+};
+
+// Twin shifter: two shifting engines side by side, each a pitch shifter (semitones, keeps the timing) or a frequency
+// shifter (moves every partial by the same Hz, so harmonics turn inharmonic; through zero to negative shifts). Each has
+// its own delay, and a slow wander of delay and shift turns a few cents into tape-style double tracking. "FM" lets the
+// signal's own level push the frequency shift around (spectral mangling); feedback runs each engine back into itself.
+struct HilbertPair {   // two allpass chains 90 degrees apart (the same design as the frequency shifter)
+    struct Chain { double c[4]; double x1[4] = {}, x2[4] = {}, y1[4] = {}, y2[4] = {};
+        double tick(double x) { for (int k = 0; k < 4; k++) { const double y = c[k] * (x + y2[k]) - x2[k]; x2[k] = x1[k]; x1[k] = x; y2[k] = y1[k]; y1[k] = y; x = y; } return x; } };
+    Chain a{ { 0.6923878 * 0.6923878, 0.9360654322959 * 0.9360654322959, 0.9882295226860 * 0.9882295226860, 0.9987488452737 * 0.9987488452737 } };
+    Chain b{ { 0.4021921162426 * 0.4021921162426, 0.8561710882420 * 0.8561710882420, 0.9722909545651 * 0.9722909545651, 0.9952884791278 * 0.9952884791278 } };
+    double d = 0, ph = 0;
+    double shift(double x, double hz, double sr) {   // x moved by hz (negative: down)
+        const double c = std::cos(2 * PI * ph), s = std::sin(2 * PI * ph); ph += hz / sr; ph -= std::floor(ph);
+        const double re = d, im = b.tick(x); d = a.tick(x); return re * c + im * s;
+    }
+};
+class TwinShifter : public Effect {
+    struct Engine { bool freq = false; double semi = 0, hz = 0, delay = 0, fb = 0; PShift ps; HilbertPair hb; DelayLine dly; double last = 0, wph = 0; };
+    Engine e[2]; double modRate = 0.4, modDepth = 0.3, fm = 0, spread = 0.7, env = 0; WetDry m;
+    float run(Engine& g, float x, double wobble) {
+        const double in = x + g.last * g.fb; double y;
+        if (g.freq) y = g.hb.shift(in, g.hz * (1 + wobble * 0.02) + fm * env * 2000 * (g.hz >= 0 ? 1 : -1), sr);
+        else y = g.ps.tick((float)in, std::pow(2.0, (g.semi + wobble * 0.12) / 12), 0.045, sr);
+        g.dly.push((float)y); const double dd = std::max(1.0, (g.delay + wobble * 0.0015) * sr); const double out = g.dly.read(dd);
+        g.last = std::tanh(out); return (float)out;
+    }
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); for (auto& g : e) { g.ps.init(s, 0.12); g.dly.init((size_t)(s * 0.52)); } e[1].ps.ph = 0.37; }
+    void set(const FxSlot& f) override {
+        const char* K[2][5] = { { "amode", "asemi", "ahz", "adelay", "afb" }, { "bmode", "bsemi", "bhz", "bdelay", "bfb" } };
+        for (int k = 0; k < 2; k++) { auto& g = e[k]; g.freq = f.str(K[k][0], k ? "frequency" : "pitch") == "frequency"; g.semi = f.num(K[k][1], k ? 0 : 0.1); g.hz = f.num(K[k][2], k ? 7 : 0); g.delay = f.num(K[k][3], k ? 24 : 12) / 1000; g.fb = f.num(K[k][4], 0); }
+        modRate = f.num("rate", 0.4); modDepth = f.num("depth", 0.3); fm = f.num("fm", 0); spread = f.num("spread", 0.7); m.mix(f.num("mix", 0.5));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        for (int i = 0; i < n; i++) {
+            const double mono = 0.5 * (L[i] + R[i]); env += (std::abs(mono) - env) * (std::abs(mono) > env ? 0.01 : 0.0005);
+            e[0].wph += modRate / sr; e[1].wph += modRate * 1.37 / sr;
+            const double w0 = std::sin(2 * PI * e[0].wph) * modDepth, w1 = std::sin(2 * PI * e[1].wph + 1.3) * modDepth;
+            const float a = run(e[0], (float)mono, w0), b = run(e[1], (float)mono, w1);
+            const double pl = 0.5 + 0.5 * spread, pr = 0.5 - 0.5 * spread;   // A leans left, B right
+            const double yl = a * pl + b * pr, yr = a * pr + b * pl;
+            L[i] = (float)(L[i] * m.dry + yl * m.wet); R[i] = (float)(R[i] * m.dry + yr * m.wet);
+        }
+    }
+};
+
+// Grain plotter: four granular players reading the last few seconds of the input. One playhead travels a drawn path
+// (circle, triangle, square, figure eight, spiral, zigzag) across a square grid; each player follows it a quarter of the
+// way behind the one before. Across the grid (X) picks how far back in the recording the grains come from; up the grid
+// (Y) brings in ring modulation, bit crushing, or ring on the left and crushing on the right. Freeze stops recording,
+// so the paths wander over a held moment.
+class GrainPlotter : public Effect {
+    static constexpr int POOL = 48;
+    struct Grain { bool on = false; double pos = 0, rate = 1; int len = 0, k = 0; double pan = 0, fx = 0, ringPh = 0; int hold = 0; float hl = 0, hr = 0; };
+    std::vector<float> bl, br; size_t w = 0, cap = 0; Grain g[POOL]; Rng rng{ 0x6A41 };
+    int shape = 0, ydoes = 0; double rate = 0.25, span = 1.5, size = 0.12, density = 12, pitch = 0, jitter = 0.2, ringHz = 300, spread = 0.8, ph = 0; bool freeze = false; double next[4] = { 0, 0.07, 0.13, 0.19 }; WetDry m;
+    static void pathAt(int shape, double p, double& x, double& y) {   // p 0..1 around the path -> x, y in 0..1
+        p -= std::floor(p); const double t = 2 * PI * p;
+        switch (shape) {
+            case 1: { const double q = p * 3; const int s = (int)q; const double f = q - s; const double X[4] = { 0.5, 0.95, 0.05, 0.5 }, Y[4] = { 0.95, 0.05, 0.05, 0.95 }; x = X[s] + (X[s + 1] - X[s]) * f; y = Y[s] + (Y[s + 1] - Y[s]) * f; break; }   // triangle
+            case 2: { const double q = p * 4; const int s = (int)q; const double f = q - s; const double X[5] = { 0.05, 0.95, 0.95, 0.05, 0.05 }, Y[5] = { 0.05, 0.05, 0.95, 0.95, 0.05 }; x = X[s] + (X[s + 1] - X[s]) * f; y = Y[s] + (Y[s + 1] - Y[s]) * f; break; }   // square
+            case 3: x = 0.5 + 0.45 * std::sin(t); y = 0.5 + 0.45 * std::sin(2 * t); break;   // figure eight
+            case 4: { const double r = 0.45 * (0.5 + 0.5 * std::sin(PI * p)); x = 0.5 + r * std::cos(6 * t / 2); y = 0.5 + r * std::sin(6 * t / 2); break; }   // spiral out and in
+            case 5: x = p; y = std::abs(std::fmod(p * 8, 2.0) - 1); break;   // zigzag
+            default: x = 0.5 + 0.45 * std::cos(t); y = 0.5 + 0.45 * std::sin(t);   // circle
+        }
+    }
+    void spawn(int v) {
+        double x, y; pathAt(shape, ph + v * 0.25, x, y);
+        for (auto& q : g) if (!q.on) {
+            const int len = std::max(32, (int)(size * sr * (1 + jitter * 0.5 * rng.bi())));
+            const double r = std::pow(2.0, (pitch + jitter * 0.5 * rng.bi()) / 12);
+            const double back = x * span * sr + len * std::max(1.0, r) + 8;   // far enough back that the grain never overtakes the recording
+            if (back >= cap - 8) return;
+            q.on = true; q.len = len; q.k = 0; q.rate = r; q.pos = (double)w + cap - back; q.pan = spread * (v % 2 ? 1 : -1) * (0.4 + 0.6 * (v / 2)) * 0.8; q.fx = y; q.ringPh = 0; q.hold = 0; return;
+        }
+    }
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); cap = (size_t)(s * 4.5); bl.assign(cap, 0.f); br.assign(cap, 0.f); w = 0; for (auto& q : g) q.on = false; }
+    void set(const FxSlot& f) override {
+        static const char* S[] = { "circle", "triangle", "square", "figure 8", "spiral", "zigzag" }; const auto sh = f.str("shape", "circle"); shape = 0; for (int k = 0; k < 6; k++) if (sh == S[k]) shape = k;
+        const auto yd = f.str("ydoes", "ring"); ydoes = yd == "crush" ? 1 : yd == "ring left, crush right" ? 2 : 0;
+        rate = f.num("rate", 0.25); span = f.num("span", 1.5); size = f.num("size", 120) / 1000; density = f.num("density", 12); pitch = f.num("pitch", 0); jitter = f.num("jitter", 0.2);
+        ringHz = f.num("ring", 300); spread = f.num("spread", 0.8); freeze = f.str("freeze", "off") == "on"; m.mix(f.num("mix", 0.6));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        for (int i = 0; i < n; i++) {
+            if (!freeze) { bl[w] = L[i]; br[w] = R[i]; } w = (w + 1) % cap;
+            ph += rate / sr; ph -= std::floor(ph);
+            for (int v = 0; v < 4; v++) { next[v] -= 1 / sr; if (next[v] <= 0) { spawn(v); next[v] += 1 / std::max(0.5, density) * (1 + jitter * 0.4 * rng.bi()); } }
+            double yl = 0, yr = 0;
+            for (auto& q : g) if (q.on) {
+                double p = q.pos; while (p >= cap) p -= cap; const size_t a = (size_t)p, b = (a + 1) % cap; const double fr = p - a;
+                const double wv = std::sin(PI * q.k / q.len); const double wnd = wv * wv;
+                double sl = (bl[a] * (1 - fr) + bl[b] * fr) * wnd, sr2 = (br[a] * (1 - fr) + br[b] * fr) * wnd;
+                const double ring = std::sin(2 * PI * q.ringPh); q.ringPh += ringHz / sr; q.ringPh -= std::floor(q.ringPh);
+                const double ra = ydoes == 1 ? 0 : q.fx, ca = ydoes == 0 ? 0 : q.fx;
+                if (ra > 0) { sl = sl * (1 - ra) + sl * ring * ra; if (ydoes == 0) sr2 = sr2 * (1 - ra) + sr2 * ring * ra; }
+                if (ca > 0.05) { const int holdN = 1 + (int)(ca * 24); const double steps = std::pow(2.0, 12 - ca * 9); if (q.hold-- <= 0) { q.hold = holdN; q.hl = (float)(std::round(sl * steps) / steps); q.hr = (float)(std::round(sr2 * steps) / steps); }
+                    if (ydoes == 1) sl = q.hl; sr2 = q.hr; }
+                const double pa = (q.pan + 1) * 0.25 * PI; yl += sl * std::cos(pa) * 1.2; yr += sr2 * std::sin(pa) * 1.2;
+                q.pos += q.rate; if (++q.k >= q.len) q.on = false;
+            }
+            const double norm = 1 / std::sqrt(1 + density * size * 0.5);
+            L[i] = (float)(L[i] * m.dry + yl * norm * m.wet); R[i] = (float)(R[i] * m.dry + yr * norm * m.wet);
+        }
+    }
+};
+
+// Drone mesh: a through-zero frequency shifter inside a feedback loop with a four-pole ladder filter, then a diffuse
+// reverb. Every pass round the loop shifts the sound again, so plain input piles up into inharmonic, drifting drones.
+// The X, Y and Z knobs move through a cube of eight settings (each corner a different drone), "Mesh" blends from your own
+// knob values to the cube's, and "Drift" lets the point wander inside the cube by itself.
+class DroneMesh : public Effect {
+    struct Pt { double shift, fb, cut, reso, size; };
+    static constexpr Pt CORNER[8] = { { -3, 0.6, 900, 0.3, 0.5 }, { 7, 0.85, 3000, 0.5, 0.8 }, { -40, 0.75, 500, 0.7, 0.6 }, { 120, 0.9, 6000, 0.2, 0.9 },
+                                      { 0.5, 0.95, 1500, 0.6, 0.95 }, { -220, 0.7, 2500, 0.8, 0.4 }, { 33, 0.92, 700, 0.4, 0.99 }, { -12, 0.8, 9000, 0.9, 0.7 } };
+    HilbertPair hl, hr; double z1[4] = {}, z2[4] = {}, loopL = 0, loopR = 0;
+    DelayLine fd[4]; double fdLen[4] = { 0.0297, 0.0371, 0.0411, 0.0437 }, fdLp[4] = {};
+    Pt man{ 5, 0.8, 2000, 0.4, 0.8 }; double X = 0.3, Y = 0.3, Z = 0.3, mesh = 1, drift = 0.3, dph[3] = { 0, 0.33, 0.66 }, damp = 0.4, vmix = 0.5; WetDry m;
+    Pt at(double x, double y, double z) const {
+        Pt r{ 0, 0, 0, 0, 0 };
+        for (int c = 0; c < 8; c++) { const double w = (c & 1 ? x : 1 - x) * (c & 2 ? y : 1 - y) * (c & 4 ? z : 1 - z); r.shift += CORNER[c].shift * w; r.fb += CORNER[c].fb * w; r.cut += std::log(CORNER[c].cut) * w; r.reso += CORNER[c].reso * w; r.size += CORNER[c].size * w; }
+        r.cut = std::exp(r.cut); return r;
+    }
+    double ladder(double* s, double x, double g, double k) {   // 4 one-pole stages with tanh, resonance feedback
+        x = std::tanh(x - k * s[3]); for (int i = 0; i < 4; i++) { s[i] += g * (std::tanh(x) - std::tanh(s[i])); x = s[i]; } return x;
+    }
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); for (auto& d : fd) d.init((size_t)(s * 0.2)); }
+    void set(const FxSlot& f) override {
+        man = { f.num("shift", 5), f.num("fb", 0.8), f.num("cut", 2000), f.num("reso", 0.4), f.num("size", 0.8) };
+        X = f.num("x", 0.3); Y = f.num("y", 0.3); Z = f.num("z", 0.3); mesh = f.num("mesh", 1); drift = f.num("drift", 0.3); damp = f.num("damp", 0.4); vmix = f.num("verb", 0.5); m.mix(f.num("mix", 0.5));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        for (int k = 0; k < 3; k++) { dph[k] += drift * n / sr * (0.031 + 0.017 * k); dph[k] -= std::floor(dph[k]); }
+        auto wob = [&](double v, int k) { return juce::jlimit(0.0, 1.0, v + drift * 0.35 * std::sin(2 * PI * dph[k])); };
+        const Pt c = at(wob(X, 0), wob(Y, 1), wob(Z, 2));
+        const double shift = man.shift + (c.shift - man.shift) * mesh, fb = std::min(0.97, man.fb + (c.fb - man.fb) * mesh), cut = std::exp(std::log(man.cut) + (std::log(c.cut) - std::log(man.cut)) * mesh);
+        const double reso = man.reso + (c.reso - man.reso) * mesh, size = man.size + (c.size - man.size) * mesh;
+        const double g = 1 - std::exp(-2 * PI * std::min(cut, sr * 0.4) / sr), kr = reso * 3.8, decay = 0.6 + size * 0.38;
+        for (int i = 0; i < n; i++) {
+            const double inL = L[i], inR = R[i];
+            const double sL = hl.shift(inL + loopL * fb, shift, sr), sR = hr.shift(inR + loopR * fb, -shift * 0.97, sr);   // the sides shift opposite ways: wide
+            const double fL = ladder(z1, sL, g, kr), fR = ladder(z2, sR, g, kr); loopL = fL; loopR = fR;
+            // reverb: four delays mixed by a Householder matrix, each with a damping low-pass
+            double o[4]; for (int k = 0; k < 4; k++) { o[k] = fd[k].read(fdLen[k] * sr * (0.5 + size)); fdLp[k] += (o[k] - fdLp[k]) * (1 - damp * 0.85); o[k] = fdLp[k]; }
+            const double sum = 0.5 * (o[0] + o[1] + o[2] + o[3]);
+            const double inj[4] = { fL, fR, fL, fR };
+            for (int k = 0; k < 4; k++) fd[k].push((float)((o[k] - sum) * decay + inj[k] * 0.5));
+            const double vl = o[0] + o[2] * 0.6, vr = o[1] + o[3] * 0.6;
+            const double yl = fL * (1 - vmix) + vl * vmix, yr = fR * (1 - vmix) + vr * vmix;
+            L[i] = (float)(inL * m.dry + yl * m.wet); R[i] = (float)(inR * m.dry + yr * m.wet);
+        }
+    }
+};
+
+// Band destroyer: four frequency bands (three crossovers), each through two distortions in a row picked from soft clip,
+// hard clip, wave folding, bit crushing, rectifying and sine shaping, with its own drive and level, so the lows can stay
+// round while the highs are folded to pieces.
+class BandDestroyer : public Effect {
+    struct LR4 { Biquad2 a, b; void set(double sr, double f, FilterType t) { a.setType(t); b.setType(t); a.set(sr, f, -3.0103, 0); b.set(sr, f, -3.0103, 0); }   /* Butterworth (Q is in dB here) */ void tick(float& l, float& r) { a.tick(l, r); b.tick(l, r); } };
+    LR4 lp[3], hp[3]; int alg[4][2] = {}; double drive[4] = {}, lvl[4] = { 1, 1, 1, 1 }, dcx[4][2] = {}, dcy[4][2] = {}; double out = 1; WetDry m;
+    static int algOf(const std::string& s) { static const char* A[] = { "off", "soft", "hard", "fold", "crush", "rectify", "sine" }; for (int k = 0; k < 7; k++) if (s == A[k]) return k; return 0; }
+    static double shape(int a, double x, double d) {
+        const double g = 1 + d * 24;
+        switch (a) {
+            case 1: return std::tanh(g * x) / (1 + d * 2);
+            case 2: return juce::jlimit(-1.0, 1.0, g * x) / (1 + d * 2);
+            case 3: return std::asin(std::sin(g * x * PI / 2)) * 2 / PI / (1 + d);
+            case 4: { const double st = std::pow(2.0, 15 - d * 13); return std::round(x * st) / st; }
+            case 5: return std::tanh(std::abs(g * x)) / (1 + d * 2);
+            case 6: return std::sin(g * x) / (1 + d);
+            default: return x;
+        }
+    }
+public:
+    void set(const FxSlot& f) override {
+        const double xs[3] = { f.num("x1", 150), f.num("x2", 1200), f.num("x3", 6000) };
+        for (int k = 0; k < 3; k++) { const double fr = std::min(xs[k], sr * 0.45); lp[k].set(sr, fr, FilterType::Lowpass); hp[k].set(sr, fr, FilterType::Highpass); }
+        for (int b = 0; b < 4; b++) { const std::string p = std::to_string(b + 1); alg[b][0] = algOf(f.str(("a" + p).c_str(), "off")); alg[b][1] = algOf(f.str(("b" + p).c_str(), "off")); drive[b] = f.num(("d" + p).c_str(), 0.4); lvl[b] = dbToGain(f.num(("l" + p).c_str(), 0)); }
+        out = dbToGain(f.num("out", 0)); m.mix(f.num("mix", 1));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        for (int i = 0; i < n; i++) {
+            float band[4][2]; float rl = L[i], rr = R[i];
+            for (int k = 0; k < 3; k++) { float al = rl, ar = rr; lp[k].tick(al, ar); band[k][0] = al; band[k][1] = ar; hp[k].tick(rl, rr); }
+            band[3][0] = rl; band[3][1] = rr;
+            double yl = 0, yr = 0;
+            for (int b = 0; b < 4; b++) for (int c = 0; c < 2; c++) {
+                double x = band[b][c]; const bool any = alg[b][0] || alg[b][1];
+                x = shape(alg[b][1], shape(alg[b][0], x, drive[b]), drive[b]);
+                if (any) { const double y = x - dcx[b][c] + 0.9995 * dcy[b][c]; dcx[b][c] = x; dcy[b][c] = y; x = y; }   // rectifying leaves an offset: take it out
+                (c ? yr : yl) += x * lvl[b];
+            }
+            L[i] = (float)(L[i] * m.dry + yl * out * m.wet); R[i] = (float)(R[i] * m.dry + yr * out * m.wet);
+        }
+    }
+};
+
 std::unique_ptr<Effect> makeEffect(const std::string& t) {
+    if (t == "grainpath") return std::make_unique<GrainPlotter>();
+    if (t == "dronemesh") return std::make_unique<DroneMesh>();
+    if (t == "banddestroy") return std::make_unique<BandDestroyer>();
+    if (t == "mangle") return std::make_unique<TapeMangle>();
+    if (t == "twinshift") return std::make_unique<TwinShifter>();
     if (t == "tape") return std::make_unique<TapeMachine>();
     if (t == "opto") return std::make_unique<OptoComp>();
     if (t == "vca") return std::make_unique<BusComp>();

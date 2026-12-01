@@ -683,6 +683,27 @@ int main(int argc, char** argv) {
             check(hissDown < -12 && std::abs(toneKept) < 1.5 && ecorr < 0.9 && sfin && moved > 0.3, "spectral gate takes steady hiss down " + std::to_string(-hissDown) + " dB and keeps a tone within " + std::to_string(toneKept)
                   + " dB; ensemble decorrelates the sides (" + std::to_string(ecorr) + "); scratch swoops the pitch (" + std::to_string((int)(moved * 100)) + " % of a steady tone moved off its pitch)");
         }
+        // experimental round 1: tape mangler wanders off pitch and drops out; twin shifter moves a tone by 100 Hz
+        {
+            auto mg = ui::newFx("mangle"); mg.p.set("often", 1.0); mg.p.set("warble", 1.0); auto mo = runSt(mg, sine(1000, 0.4), sine(1000, 0.4)).first; bool mfin = true; for (float v : mo) mfin &= std::isfinite(v);
+            const double mKept = tone(mo, 1000) / 0.4, mLv = lvl(mo);
+            auto ts = ui::newFx("twinshift"); ts.p.set("amode", juce::String("frequency")); ts.p.set("ahz", 100.0); ts.p.set("bhz", 100.0); ts.p.set("adelay", 0.0); ts.p.set("bdelay", 0.0); ts.p.set("depth", 0.0); ts.p.set("mix", 1.0);
+            auto to2 = runSt(ts, sine(1000, 0.4), sine(1000, 0.4)).first; const double up = tone(to2, 1100), stay = tone(to2, 1000);
+            check(mfin && mKept < 0.85 && mLv > -30 && up > 0.25 && stay < 0.03, "tape mangler keeps only " + std::to_string((int)(mKept * 100)) + " % of a steady tone on pitch (level " + std::to_string(mLv)
+                  + " dB); twin shifter moves 1000 Hz to 1100 Hz (" + std::to_string(up) + " there, " + std::to_string(stay) + " left at 1000)");
+        }
+        // experimental round 2: grain plotter, drone mesh, band destroyer
+        {
+            auto gp = ui::newFx("grainpath"); gp.p.set("mix", 1.0); gp.p.set("span", 0.3); auto go = runSt(gp, sine(500, 0.4), sine(500, 0.4)); bool gfin = true; for (float v : go.first) gfin &= std::isfinite(v);
+            const double gLv = lvl(go.first);
+            auto dm = ui::newFx("dronemesh"); dm.p.set("mix", 1.0); std::vector<float> clk((size_t)N, 0.f); for (int i = 0; i < 2000; i++) clk[(size_t)i] = (float)(0.3 * std::sin(i * 0.05));
+            auto dmo = runSt(dm, clk, clk); bool dfin = true; double dpk = 0; for (float v : dmo.first) { dfin &= std::isfinite(v); dpk = std::max(dpk, (double)std::abs(v)); } const double tail = lvl(dmo.first);
+            auto bd = ui::newFx("banddestroy"); for (int b = 1; b <= 4; b++) bd.p.set(juce::Identifier("a" + juce::String(b)), juce::String("off")); auto clean = runSt(bd, sine(1000, 0.4), sine(1000, 0.4)).first;
+            auto bd2 = ui::newFx("banddestroy"); bd2.p.set("d3", 1.0); auto dirty = runSt(bd2, sine(1000, 0.4), sine(1000, 0.4)).first;
+            check(gfin && gLv > -40 && dfin && dpk < 4 && tail > -70 && std::abs(lvl(clean) - lvl(sine(1000, 0.4))) < 0.5 && tone(dirty, 3000) > 0.01,
+                  "grain plotter plays grains (" + std::to_string(gLv) + " dB); drone mesh rings on after a short burst (" + std::to_string(tail) + " dB a second later, peak " + std::to_string(dpk)
+                  + "); band destroyer passes clean through its bands (" + std::to_string(lvl(clean) - lvl(sine(1000, 0.4))) + " dB) and folds a 1 kHz tone into harmonics (" + std::to_string(tone(dirty, 3000)) + " at 3 kHz)");
+        }
         // speed: every built-in effect, on 2 s of a stereo mix in 512-sample blocks, runs at least 20 times faster than real time
         {
             std::vector<float> mL((size_t)(2 * N)), mR((size_t)(2 * N)); for (int i = 0; i < 2 * N; i++) { mL[(size_t)i] = (float)(0.3 * std::sin(i * 0.0571) + 0.2 * std::sin(i * 0.31)); mR[(size_t)i] = (float)(0.3 * std::sin(i * 0.0573) + 0.15 * std::sin(i * 0.47)); }

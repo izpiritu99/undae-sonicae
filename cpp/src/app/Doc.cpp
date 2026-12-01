@@ -118,6 +118,27 @@ const std::vector<FxSpec>& fxSpecs() {
         { "ensemble", "Ensemble", { { "rate", "Rate", 0.05, 4, 0.6, true, {} }, { "depth", "Depth", 0, 1, 0.6, false, {} }, { "spread", "Spread", 0, 1, 1, false, {} }, { "mix", "Mix", 0, 1, 0.5, false, {} } } },
         { "scratch", "Scratch", { { "rate", "Swing", 0, 0, 0, false, { "1/8", "1/16", "1/4", "1/2", "1 bar" } }, { "shape", "Hand", 0, 0, 0, false, { "sine", "zigzag" } },
             { "depth", "Depth beats", 0.02, 1, 0.25, true, {} }, { "mix", "Mix", 0, 1, 1, false, {} } } },
+        { "mangle", "Tape mangler", { { "warble", "Warble", 0, 1, 0.4, false, {} }, { "flutter", "Flutter", 0, 1, 0.3, false, {} }, { "chew", "Chew", 0, 1, 0.3, false, {} }, { "digital", "Digital", 0, 1, 0.2, false, {} },
+            { "often", "Often", 0, 1, 0.5, false, {} }, { "drive", "Drive", 0, 1, 0.3, false, {} }, { "tone", "Tone", 1000, 18000, 9000, true, {} }, { "mix", "Mix", 0, 1, 1, false, {} } } },
+        { "twinshift", "Twin shifter", { { "amode", "A shifts", 0, 0, 0, false, { "pitch", "frequency" } }, { "asemi", "A semitones", -24, 24, 0.1, false, {} }, { "ahz", "A Hz", -2000, 2000, 0, false, {} },
+            { "adelay", "A delay ms", 0, 500, 12, false, {} }, { "afb", "A feedback", 0, 0.9, 0, false, {} },
+            { "bmode", "B shifts", 0, 0, 0, false, { "frequency", "pitch" } }, { "bsemi", "B semitones", -24, 24, 0, false, {} }, { "bhz", "B Hz", -2000, 2000, 7, false, {} },
+            { "bdelay", "B delay ms", 0, 500, 24, false, {} }, { "bfb", "B feedback", 0, 0.9, 0, false, {} },
+            { "rate", "Wander rate", 0.02, 8, 0.4, true, {} }, { "depth", "Wander", 0, 1, 0.3, false, {} }, { "fm", "FM", 0, 1, 0, false, {} }, { "spread", "Spread", 0, 1, 0.7, false, {} }, { "mix", "Mix", 0, 1, 0.5, false, {} } } },
+        { "grainpath", "Grain plotter", { { "shape", "Path", 0, 0, 0, false, { "circle", "triangle", "square", "figure 8", "spiral", "zigzag" } }, { "rate", "Path speed", 0.02, 10, 0.25, true, {} },
+            { "span", "Reach s", 0.05, 4, 1.5, true, {} }, { "size", "Grain ms", 10, 500, 120, true, {} }, { "density", "Grains/s", 1, 60, 12, true, {} }, { "pitch", "Pitch", -24, 24, 0, false, {} },
+            { "jitter", "Jitter", 0, 1, 0.2, false, {} }, { "ydoes", "Up the grid", 0, 0, 0, false, { "ring", "crush", "ring left, crush right" } }, { "ring", "Ring Hz", 20, 4000, 300, true, {} },
+            { "spread", "Spread", 0, 1, 0.8, false, {} }, { "freeze", "Freeze", 0, 0, 0, false, { "off", "on" } }, { "mix", "Mix", 0, 1, 0.6, false, {} } } },
+        { "dronemesh", "Drone mesh", { { "shift", "Shift Hz", -500, 500, 5, false, {} }, { "fb", "Feedback", 0, 0.97, 0.8, false, {} }, { "cut", "Ladder Hz", 50, 12000, 2000, true, {} }, { "reso", "Ladder reso", 0, 1, 0.4, false, {} },
+            { "size", "Space", 0, 1, 0.8, false, {} }, { "damp", "Damp", 0, 1, 0.4, false, {} }, { "verb", "Reverb", 0, 1, 0.5, false, {} },
+            { "x", "Mesh X", 0, 1, 0.3, false, {} }, { "y", "Mesh Y", 0, 1, 0.3, false, {} }, { "z", "Mesh Z", 0, 1, 0.3, false, {} }, { "mesh", "Mesh", 0, 1, 1, false, {} }, { "drift", "Drift", 0, 1, 0.3, false, {} },
+            { "mix", "Mix", 0, 1, 0.5, false, {} } } },
+        { "banddestroy", "Band destroyer", { { "x1", "Split 1 Hz", 40, 1000, 150, true, {} }, { "x2", "Split 2 Hz", 300, 5000, 1200, true, {} }, { "x3", "Split 3 Hz", 2000, 16000, 6000, true, {} },
+            { "a1", "Band 1 first", 0, 0, 0, false, { "soft", "off", "hard", "fold", "crush", "rectify", "sine" } }, { "b1", "Band 1 then", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "d1", "Drive 1", 0, 1, 0.4, false, {} }, { "l1", "Level 1", -24, 6, 0, false, {} },
+            { "a2", "Band 2 first", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "b2", "Band 2 then", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "d2", "Drive 2", 0, 1, 0.4, false, {} }, { "l2", "Level 2", -24, 6, 0, false, {} },
+            { "a3", "Band 3 first", 0, 0, 0, false, { "fold", "off", "soft", "hard", "crush", "rectify", "sine" } }, { "b3", "Band 3 then", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "d3", "Drive 3", 0, 1, 0.4, false, {} }, { "l3", "Level 3", -24, 6, 0, false, {} },
+            { "a4", "Band 4 first", 0, 0, 0, false, { "crush", "off", "soft", "hard", "fold", "rectify", "sine" } }, { "b4", "Band 4 then", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "d4", "Drive 4", 0, 1, 0.4, false, {} }, { "l4", "Level 4", -24, 6, 0, false, {} },
+            { "out", "Output", -24, 12, 0, false, {} }, { "mix", "Mix", 0, 1, 1, false, {} } } },
     };
     return v;
 }
@@ -183,6 +204,7 @@ const std::vector<std::pair<const char*, std::vector<std::string>>>& fxCategorie
         { "Modulation", { "chorus", "ensemble", "phaser", "flanger", "ringmod", "fshift", "rotary", "autopan" } },
         { "Pitch & voice", { "pitchfix", "pitchshift", "doubler", "vocoder" } },
         { "Stereo & creative", { "imager", "glitch", "tgate", "scratch" } },
+        { "Experimental & glitch", { "mangle", "twinshift", "grainpath", "dronemesh", "banddestroy" } },
         { "Utility & meters", { "utility", "meters", "testtone" } },
     };
     return v;
