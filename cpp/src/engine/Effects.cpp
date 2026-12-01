@@ -1958,7 +1958,146 @@ public:
     }
 };
 
+// Short-time Fourier frame engine shared by the spectral effects: 2048-point frames every 512 samples (Hann in, Hann out,
+// 75 % overlap), stereo; a subclass rewrites each frame's spectrum (interleaved re / im, bins 0..1024) in place.
+class StftEffect : public Effect {
+protected:
+    static constexpr int FN = 2048, HOP = 512, NB = FN / 2 + 1;
+    juce::dsp::FFT fft{ 11 }; std::vector<float> win, inb[2], outb[2], spec[2]; int pos = 0; DelayLine dl, dr; WetDry m;
+    virtual void frame(std::vector<float>* sp) = 0;   // both channels' spectra
+    static double wrapPi(double a) { return a - 2 * PI * std::floor((a + PI) / (2 * PI)); }
+public:
+    void prepare(double s, int b) override {
+        Effect::prepare(s, b); win.resize(FN); for (int i = 0; i < FN; i++) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * PI * i / FN));
+        for (int c = 0; c < 2; c++) { inb[c].assign(FN, 0.f); outb[c].assign(FN, 0.f); spec[c].assign(2 * FN, 0.f); } pos = 0; dl.init(FN + 8); dr.init(FN + 8);
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        for (int i = 0; i < n; i++) {
+            float* io[2] = { L + i, R + i }; dl.push(L[i]); dr.push(R[i]); float y[2];
+            for (int c = 0; c < 2; c++) { inb[c][(size_t)(FN - HOP + pos)] = *io[c]; y[c] = outb[c][(size_t)pos]; }
+            if (++pos == HOP) {
+                pos = 0;
+                for (int c = 0; c < 2; c++) { std::fill(spec[c].begin(), spec[c].end(), 0.f); for (int k = 0; k < FN; k++) spec[c][(size_t)k] = inb[c][(size_t)k] * win[(size_t)k]; fft.performRealOnlyForwardTransform(spec[c].data(), true); }
+                frame(spec);
+                for (int c = 0; c < 2; c++) { fft.performRealOnlyInverseTransform(spec[c].data()); for (int k = 0; k < FN; k++) outb[c][(size_t)k] += spec[c][(size_t)k] * win[(size_t)k] * (2.0f / 3.0f);
+                    std::copy(inb[c].begin() + HOP, inb[c].end(), inb[c].begin()); std::copy(outb[c].begin() + HOP, outb[c].end(), outb[c].begin()); std::fill(outb[c].end() - HOP, outb[c].end(), 0.f); }
+            }
+            const double lat = FN - HOP; L[i] = (float)(dl.read(lat) * m.dry + y[0] * m.wet); R[i] = (float)(dr.read(lat) * m.dry + y[1] * m.wet);
+        }
+    }
+};
+
+// Spectral shaper: a phase vocoder with four ways to bend a sound. Blur smears each frequency over time; Sustain holds the
+// spectrum and lets it ring on (all the way at full amount, a spectral freeze); Pitch moves every partial by semitones
+// without changing the timing; Cross gives the sound the spectrum of another bus (its loudness per frequency), a
+// spectral mutation between the two.
+class SpectralShaper : public StftEffect {
+    int mode = 0; double amt = 0.5, ratio = 1; std::string src;
+    std::vector<double> lastPh[2], sumPh[2], held[2], heldF[2], nm, nf; std::vector<float> sideIn[2], sideSp[2]; int sidePos = 0; bool haveSide = false;
+    void frame(std::vector<float>* sp) override {
+        const double exp = 2 * PI * HOP / FN;
+        if (mode == 3 && haveSide) for (int c = 0; c < 2; c++) { std::fill(sideSp[c].begin(), sideSp[c].end(), 0.f); for (int k = 0; k < FN; k++) sideSp[c][(size_t)k] = sideIn[c][(size_t)k] * win[(size_t)k]; fft.performRealOnlyForwardTransform(sideSp[c].data(), true); }
+        for (int c = 0; c < 2; c++) {
+            auto& s = sp[c]; std::fill(nm.begin(), nm.end(), 0.0); std::fill(nf.begin(), nf.end(), 0.0);
+            for (int k = 0; k < NB; k++) {
+                const double re = s[(size_t)(2 * k)], im = s[(size_t)(2 * k + 1)], mag = std::sqrt(re * re + im * im), ph = std::atan2(im, re);
+                double dp = wrapPi(ph - lastPh[c][(size_t)k] - k * exp); lastPh[c][(size_t)k] = ph; const double trueBin = k + dp / exp;
+                if (mode == 2) { const int j = (int)std::lround(k * ratio); if (j > 0 && j < NB) { nm[(size_t)j] += mag; nf[(size_t)j] = trueBin * ratio; } continue; }
+                if (mode == 1) { auto& h = held[c][(size_t)k]; const double keep = std::pow(amt, 0.08); h = std::max(mag, h * keep + mag * (1 - keep)); if (amt >= 0.999) h = std::max(h, mag); nm[(size_t)k] = h; heldF[c][(size_t)k] = mag > h * 0.5 ? trueBin : heldF[c][(size_t)k]; nf[(size_t)k] = heldF[c][(size_t)k]; continue; }
+                if (mode == 0) { auto& h = held[c][(size_t)k]; h = h * amt + mag * (1 - amt); nm[(size_t)k] = h; nf[(size_t)k] = trueBin; continue; }
+                // cross: this sound's phases, the other bus's loudness per frequency
+                double om = mag; if (haveSide) { const double sre = sideSp[c][(size_t)(2 * k)], sim = sideSp[c][(size_t)(2 * k + 1)]; om = std::sqrt(sre * sre + sim * sim); }
+                nm[(size_t)k] = std::pow(mag + 1e-12, 1 - amt) * std::pow(om + 1e-12, amt); nf[(size_t)k] = trueBin;
+            }
+            for (int k = 0; k < NB; k++) { auto& sp2 = sumPh[c][(size_t)k]; sp2 = wrapPi(sp2 + nf[(size_t)k] * exp); s[(size_t)(2 * k)] = (float)(nm[(size_t)k] * std::cos(sp2)); s[(size_t)(2 * k + 1)] = (float)(nm[(size_t)k] * std::sin(sp2)); }
+        }
+    }
+public:
+    void prepare(double s, int b) override { StftEffect::prepare(s, b); for (int c = 0; c < 2; c++) { lastPh[c].assign(NB, 0); sumPh[c].assign(NB, 0); held[c].assign(NB, 0); heldF[c].assign(NB, 0); sideIn[c].assign(FN, 0.f); sideSp[c].assign(2 * FN, 0.f); } nm.assign(NB, 0); nf.assign(NB, 0); }
+    void set(const FxSlot& f) override {
+        const auto md = f.str("mode", "blur"); mode = md == "sustain" ? 1 : md == "pitch" ? 2 : md == "cross" ? 3 : 0;
+        amt = f.num("amount", 0.6); ratio = std::pow(2.0, f.num("semi", 7) / 12); src = f.str("src", ""); m.mix(f.num("mix", 1));
+    }
+    std::string sideSource() const override { return mode == 3 ? src : std::string(); }
+    void side(const float* L, const float* R, int n) override {   // keep the newest frame's worth of the other bus
+        haveSide = true; for (int c = 0; c < 2; c++) { auto& b = sideIn[c]; const float* x = c ? R : L; if (n >= FN) std::copy(x + n - FN, x + n, b.begin()); else { std::copy(b.begin() + n, b.end(), b.begin()); std::copy(x, x + n, b.end() - n); } }
+    }
+};
+
+// Pitch delay trio: three delays, each with a pitch shifter inside its feedback loop, so every repeat climbs or falls
+// by its interval (an octave up gives shimmering stairs; a few cents gives a slow, smeared chorus of echoes).
+class PitchDelayTrio : public Effect {
+    struct Tap { DelayLine d; PShift ps; double time = 0.3, ratio = 1, pan = 0, last = 0; double lp = 0; };
+    Tap t[3]; double fb = 0.45, toneK = 0.5; WetDry m;
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); for (int k = 0; k < 3; k++) { t[k].d.init((size_t)(s * 2.1)); t[k].ps.init(s, 0.12); t[k].ps.ph = k * 0.3; } }
+    void set(const FxSlot& f) override {
+        for (int k = 0; k < 3; k++) { const std::string p = std::to_string(k + 1); const double defT[3] = { 250, 375, 500 }, defS[3] = { 12, -12, 7 }, defP[3] = { -0.7, 0.7, 0 };
+            t[k].time = f.num(("t" + p).c_str(), defT[k]) / 1000; t[k].ratio = std::pow(2.0, f.num(("s" + p).c_str(), defS[k]) / 12); t[k].pan = f.num(("p" + p).c_str(), defP[k]); }
+        fb = f.num("fb", 0.45); toneK = 1 - std::exp(-2 * PI * std::min(f.num("tone", 6000), sr * 0.45) / sr); m.mix(f.num("mix", 0.35));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        for (int i = 0; i < n; i++) {
+            const double in = 0.5 * (L[i] + R[i]); double yl = 0, yr = 0;
+            for (auto& q : t) {
+                const double out = q.d.read(std::max(1.0, q.time * sr)); q.lp += (out - q.lp) * toneK;
+                const double back = q.ps.tick((float)(q.lp), q.ratio, 0.06, sr);
+                q.d.push((float)(in + std::tanh(back * fb)));
+                const double a = (q.pan + 1) * 0.25 * PI; yl += q.lp * std::cos(a); yr += q.lp * std::sin(a);
+            }
+            L[i] = (float)(L[i] * m.dry + yl * 0.6 * m.wet); R[i] = (float)(R[i] * m.dry + yr * 0.6 * m.wet);
+        }
+    }
+};
+
+// Spectral bands: the spectrum split into eight bands (lowest to highest, evenly by octaves), each with its own delay
+// (patterns: rising, falling, alternating, scattered), all with feedback; each repeat can be moved up or down by
+// semitones, tilted brighter or darker, and cut below and above chosen frequencies.
+class SpectralBands : public StftEffect {
+    static constexpr int MAXF = 200;
+    std::vector<float> ring[2]; int wf = 0; int band[NB] = {}; int dly[8] = {}; double fb = 0.5, ratio = 1, gainB[8] = {}, lo = 20, hi = 20000; int pattern = 0; double time = 0.3;
+    std::vector<float> tmp;
+    void frame(std::vector<float>* sp) override {
+        const int loB = (int)(lo / sr * FN), hiB = (int)(hi / sr * FN);
+        for (int c = 0; c < 2; c++) {
+            auto& s = sp[c]; float* cur = &ring[c][(size_t)wf * 2 * NB];
+            std::fill(tmp.begin(), tmp.end(), 0.f);
+            for (int k = 0; k < NB; k++) {   // each bin from its band's past frame, moved by the shift
+                const int b = band[k]; const int from = (wf - dly[b] + MAXF) % MAXF; const float* old = &ring[c][(size_t)from * 2 * NB];
+                const int j = (int)std::lround(k * ratio); if (j <= 0 || j >= NB) continue;
+                tmp[(size_t)(2 * j)] += (float)(old[2 * k] * gainB[band[j]]); tmp[(size_t)(2 * j + 1)] += (float)(old[2 * k + 1] * gainB[band[j]]);
+            }
+            for (int k = 0; k < NB; k++) {
+                const float wetRe = (k < loB || k > hiB) ? 0.f : tmp[(size_t)(2 * k)], wetIm = (k < loB || k > hiB) ? 0.f : tmp[(size_t)(2 * k + 1)];
+                cur[2 * k] = (float)(s[(size_t)(2 * k)] + wetRe * fb); cur[2 * k + 1] = (float)(s[(size_t)(2 * k + 1)] + wetIm * fb);
+                s[(size_t)(2 * k)] = wetRe; s[(size_t)(2 * k + 1)] = wetIm;   // the output is the delayed part only (Mix brings the dry back)
+            }
+        }
+        wf = (wf + 1) % MAXF;
+    }
+public:
+    void prepare(double s, int b) override {
+        StftEffect::prepare(s, b); for (int c = 0; c < 2; c++) ring[c].assign((size_t)MAXF * 2 * NB, 0.f); tmp.assign(2 * NB, 0.f); wf = 0;
+        for (int k = 0; k < NB; k++) { const double hz = std::max(1.0, k * s / FN); band[k] = juce::jlimit(0, 7, (int)std::floor(std::log2(hz / 40.0) * 8 / 9)); }   // 40 Hz .. 20 kHz in 8 bands
+    }
+    void set(const FxSlot& f) override {
+        const auto p = f.str("pattern", "rising"); pattern = p == "falling" ? 1 : p == "alternating" ? 2 : p == "scattered" ? 3 : 0;
+        time = f.num("time", 0.3); fb = f.num("fb", 0.5); ratio = std::pow(2.0, f.num("shift", 0) / 12); const double tilt = f.num("tilt", 0); lo = f.num("lo", 20); hi = f.num("hi", 20000);
+        static const double scatter[8] = { 0.6, 0.15, 0.9, 0.35, 1.0, 0.05, 0.75, 0.45 };
+        for (int b = 0; b < 8; b++) {
+            const double x = b / 7.0, w = pattern == 1 ? 1 - x : pattern == 2 ? (b % 2 ? 1.0 : 0.35) : pattern == 3 ? scatter[b] : x;
+            dly[b] = juce::jlimit(1, MAXF - 1, (int)std::lround((0.15 + 0.85 * w) * time * sr / HOP)); gainB[b] = dbToGain(tilt * (x - 0.5));
+        }
+        m.mix(f.num("mix", 0.5));
+    }
+};
+
 std::unique_ptr<Effect> makeEffect(const std::string& t) {
+    if (t == "specshape") return std::make_unique<SpectralShaper>();
+    if (t == "pdelay3") return std::make_unique<PitchDelayTrio>();
+    if (t == "specbands") return std::make_unique<SpectralBands>();
     if (t == "grainpath") return std::make_unique<GrainPlotter>();
     if (t == "dronemesh") return std::make_unique<DroneMesh>();
     if (t == "banddestroy") return std::make_unique<BandDestroyer>();

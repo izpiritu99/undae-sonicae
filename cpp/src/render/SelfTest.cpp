@@ -704,6 +704,15 @@ int main(int argc, char** argv) {
                   "grain plotter plays grains (" + std::to_string(gLv) + " dB); drone mesh rings on after a short burst (" + std::to_string(tail) + " dB a second later, peak " + std::to_string(dpk)
                   + "); band destroyer passes clean through its bands (" + std::to_string(lvl(clean) - lvl(sine(1000, 0.4))) + " dB) and folds a 1 kHz tone into harmonics (" + std::to_string(tone(dirty, 3000)) + " at 3 kHz)");
         }
+        // experimental round 3: spectral shaper moves a tone up an octave; pitch delay trio and spectral bands repeat a burst
+        {
+            auto ss = ui::newFx("specshape"); ss.p.set("mode", juce::String("pitch")); ss.p.set("semi", 12.0); auto so = runSt(ss, sine(500, 0.4), sine(500, 0.4)).first; const double oct = tone(so, 1000), orig = tone(so, 500);
+            std::vector<float> burst((size_t)N, 0.f); for (int i = 0; i < 4800; i++) burst[(size_t)i] = (float)(0.4 * std::sin(i * 0.07));
+            auto pd = ui::newFx("pdelay3"); pd.p.set("mix", 1.0); auto po = runSt(pd, burst, burst).first; bool pfin = true; for (float v : po) pfin &= std::isfinite(v);
+            auto sb = ui::newFx("specbands"); sb.p.set("mix", 1.0); auto bo = runSt(sb, burst, burst).first; bool bfin = true; for (float v : bo) bfin &= std::isfinite(v);
+            check(oct > 0.15 && orig < oct * 0.2 && pfin && lvl(po) > -60 && bfin && lvl(bo) > -70, "spectral shaper moves 500 Hz up an octave (" + std::to_string(oct) + " at 1 kHz, " + std::to_string(orig) + " left at 500 Hz); pitch delay trio repeats a burst ("
+                  + std::to_string(lvl(po)) + " dB later on); spectral bands too (" + std::to_string(lvl(bo)) + " dB)");
+        }
         // speed: every built-in effect, on 2 s of a stereo mix in 512-sample blocks, runs at least 20 times faster than real time
         {
             std::vector<float> mL((size_t)(2 * N)), mR((size_t)(2 * N)); for (int i = 0; i < 2 * N; i++) { mL[(size_t)i] = (float)(0.3 * std::sin(i * 0.0571) + 0.2 * std::sin(i * 0.31)); mR[(size_t)i] = (float)(0.3 * std::sin(i * 0.0573) + 0.15 * std::sin(i * 0.47)); }

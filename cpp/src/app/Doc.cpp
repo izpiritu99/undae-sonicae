@@ -139,6 +139,14 @@ const std::vector<FxSpec>& fxSpecs() {
             { "a3", "Band 3 first", 0, 0, 0, false, { "fold", "off", "soft", "hard", "crush", "rectify", "sine" } }, { "b3", "Band 3 then", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "d3", "Drive 3", 0, 1, 0.4, false, {} }, { "l3", "Level 3", -24, 6, 0, false, {} },
             { "a4", "Band 4 first", 0, 0, 0, false, { "crush", "off", "soft", "hard", "fold", "rectify", "sine" } }, { "b4", "Band 4 then", 0, 0, 0, false, { "off", "soft", "hard", "fold", "crush", "rectify", "sine" } }, { "d4", "Drive 4", 0, 1, 0.4, false, {} }, { "l4", "Level 4", -24, 6, 0, false, {} },
             { "out", "Output", -24, 12, 0, false, {} }, { "mix", "Mix", 0, 1, 1, false, {} } } },
+        { "specshape", "Spectral shaper", { { "mode", "Mode", 0, 0, 0, false, { "blur", "sustain", "pitch", "cross" } }, { "amount", "Amount", 0, 1, 0.6, false, {} }, { "semi", "Pitch", -24, 24, 7, false, {} },
+            { "src", "Cross with", 0, 0, 0, false, { "@buses" } }, { "mix", "Mix", 0, 1, 1, false, {} } } },
+        { "pdelay3", "Pitch delay trio", { { "t1", "Time 1 ms", 20, 2000, 250, true, {} }, { "s1", "Pitch 1", -24, 24, 12, false, {} }, { "p1", "Pan 1", -1, 1, -0.7, false, {} },
+            { "t2", "Time 2 ms", 20, 2000, 375, true, {} }, { "s2", "Pitch 2", -24, 24, -12, false, {} }, { "p2", "Pan 2", -1, 1, 0.7, false, {} },
+            { "t3", "Time 3 ms", 20, 2000, 500, true, {} }, { "s3", "Pitch 3", -24, 24, 7, false, {} }, { "p3", "Pan 3", -1, 1, 0, false, {} },
+            { "fb", "Feedback", 0, 0.95, 0.45, false, {} }, { "tone", "Tone", 500, 18000, 6000, true, {} }, { "mix", "Mix", 0, 1, 0.35, false, {} } } },
+        { "specbands", "Spectral bands", { { "time", "Time s", 0.02, 1, 0.3, true, {} }, { "pattern", "Pattern", 0, 0, 0, false, { "rising", "falling", "alternating", "scattered" } }, { "fb", "Feedback", 0, 0.95, 0.5, false, {} },
+            { "shift", "Shift", -12, 12, 0, false, {} }, { "tilt", "Tilt dB", -12, 12, 0, false, {} }, { "lo", "Low cut", 20, 2000, 20, true, {} }, { "hi", "High cut", 500, 20000, 20000, true, {} }, { "mix", "Mix", 0, 1, 0.5, false, {} } } },
     };
     return v;
 }
@@ -204,7 +212,7 @@ const std::vector<std::pair<const char*, std::vector<std::string>>>& fxCategorie
         { "Modulation", { "chorus", "ensemble", "phaser", "flanger", "ringmod", "fshift", "rotary", "autopan" } },
         { "Pitch & voice", { "pitchfix", "pitchshift", "doubler", "vocoder" } },
         { "Stereo & creative", { "imager", "glitch", "tgate", "scratch" } },
-        { "Experimental & glitch", { "mangle", "twinshift", "grainpath", "dronemesh", "banddestroy" } },
+        { "Experimental & glitch", { "mangle", "twinshift", "grainpath", "dronemesh", "banddestroy", "specshape", "pdelay3", "specbands" } },
         { "Utility & meters", { "utility", "meters", "testtone" } },
     };
     return v;
