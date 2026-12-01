@@ -105,6 +105,7 @@ Project parseProject(const juce::var& root) {
             Zone Z; Z.sample = str(z, "sample", ""); Z.lo = (int)num(z, "lo", 0); Z.hi = (int)num(z, "hi", 127); Z.root = (int)num(z, "root", 60); Z.vlo = (int)num(z, "vlo", 0); Z.vhi = (int)num(z, "vhi", 127); Z.gain = num(z, "gain", 0);
             if (!Z.sample.empty()) ch.zones.push_back(Z);
         }
+        if (const juce::var iv = c.getProperty("inst", juce::var()); iv.isObject()) { ch.inst.type = str(iv, "type", ""); if (auto* po = iv.getProperty("p", juce::var()).getDynamicObject()) ch.inst.p = po->getProperties(); }
         ch.plug = c.getProperty("plug", juce::var()); ch.group = str(c, "group", "");
         pr.channels.push_back(std::move(ch));
     }
@@ -341,6 +342,7 @@ juce::var projectToVar(const Project& p) {
         if (!c.zones.empty() || co->hasProperty("zones")) { juce::Array<juce::var> zs; for (auto& Z : c.zones) { juce::var z(new juce::DynamicObject()); auto* zo = z.getDynamicObject();
                 zo->setProperty("sample", S(Z.sample)); zo->setProperty("lo", Z.lo); zo->setProperty("hi", Z.hi); zo->setProperty("root", Z.root); zo->setProperty("vlo", Z.vlo); zo->setProperty("vhi", Z.vhi); zo->setProperty("gain", Z.gain); zs.add(z); }
             co->setProperty("zones", zs); }
+        if (c.type == "engine") { juce::var iv(new juce::DynamicObject()); iv.getDynamicObject()->setProperty("type", S(c.inst.type)); juce::var pv(new juce::DynamicObject()); for (auto& kv : c.inst.p) pv.getDynamicObject()->setProperty(kv.name, kv.value); iv.getDynamicObject()->setProperty("p", pv); co->setProperty("inst", iv); }
         if (!c.plug.isVoid()) co->setProperty("plug", c.plug);
         if (!c.group.empty()) co->setProperty("group", S(c.group)); else co->removeProperty("group");
         chans.add(v);

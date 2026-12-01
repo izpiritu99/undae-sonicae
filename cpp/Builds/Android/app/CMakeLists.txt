@@ -85,6 +85,8 @@ add_library( ${BINARY_NAME}
     "../../../src/engine/Samples.h"
     "../../../src/engine/SoundDesign.cpp"
     "../../../src/engine/SoundDesign.h"
+    "../../../src/engine/Instruments.cpp"
+    "../../../src/engine/Instruments.h"
     "../../../src/engine/Voices.cpp"
     "../../../src/engine/Voices.h"
     "../../../third_party/JUCE/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.cpp"

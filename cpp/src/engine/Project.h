@@ -58,8 +58,10 @@ inline bool transformNote(const MidiXf& x, int& note, double& vel) {
 inline double xfadeGain(int side, double x) { if (side == 1) x = 1 - x; else if (side != 2) return 1; return std::min(1.0, std::sqrt(2.0) * std::sin(x * 1.5707963267948966)); }
 struct GranP { bool on = false; double pos = 0.3, scan = 0, size = 0.08, density = 24, jitter = 0.03, spray = 0, spread = 0.6, rev = 0; };
 
+struct FxSlot { std::string id, type; bool on = true; juce::NamedValueSet p; double num(const char* k, double def) const; std::string str(const char* k, const std::string& def) const; };
+
 struct Channel {
-    std::string id, name, type = "sample", color = "#5aa9ff";   // type: sample | synth | plugin
+    std::string id, name, type = "sample", color = "#5aa9ff";   // type: sample | synth | plugin | engine
     double vol = 0.8, pan = 0; bool mute = false, solo = false;
     std::string bus = "master"; int root = 60; std::string sample = "inst:keys";
     double tune = 0, fine = 0, start = 0, att = 0, rel = 0.08; bool gate = false, rev = false, cut = false; int choke = 0;
@@ -67,11 +69,11 @@ struct Channel {
     bool slice = false; std::vector<double> slices;   // beat slicer: start times (s) of the slices; key root + k plays slice k
     GranP gran; std::vector<Zone> zones;   // zones, when present, replace `sample`
     std::optional<SynthP> synth;
+    FxSlot inst;      // type engine: one of the built-in instruments (inst.type: chaos, chip, fm, ...) and its settings
     juce::var plug;   // plug-in slot { path, pid, name, fmt, state, v<id>... }
     std::string group;   // rack group (Alt+G)
 };
 
-struct FxSlot { std::string id, type; bool on = true; juce::NamedValueSet p; double num(const char* k, double def) const; std::string str(const char* k, const std::string& def) const; };
 struct Send { std::string to; double amt = 0; };
 struct Bus {
     std::string id, name, kind = "insert";   // master | insert | send

@@ -45,6 +45,8 @@
       <FILE id="2e41ee" name="Samples.h" compile="0" resource="0" file="src/engine/Samples.h"/>
       <FILE id="d25a1c" name="SoundDesign.cpp" compile="1" resource="0" file="src/engine/SoundDesign.cpp"/>
       <FILE id="b41138" name="SoundDesign.h" compile="0" resource="0" file="src/engine/SoundDesign.h"/>
+      <FILE id="e7a3c2" name="Instruments.cpp" compile="1" resource="0" file="src/engine/Instruments.cpp"/>
+      <FILE id="e7a3c3" name="Instruments.h" compile="0" resource="0" file="src/engine/Instruments.h"/>
       <FILE id="8d95d1" name="Voices.cpp" compile="1" resource="0" file="src/engine/Voices.cpp"/>
       <FILE id="b57b27" name="Voices.h" compile="0" resource="0" file="src/engine/Voices.h"/>
     </GROUP>

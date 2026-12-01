@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "Instruments.h"
 #include <functional>
 #include <map>
 #include <set>
@@ -236,6 +237,9 @@ struct Engine::Graph {
         } else if (c.type == "plugin") {   // the note goes to the host stamped with its frame; the release likewise
             if (!s.plug || !s.plug->ready()) return nullptr;
             v = std::make_unique<PlugVoice>(s.plug, juce::jlimit(0, 127, note + (int)std::round(masterPitch)), vel, t, dur, sr);
+        } else if (c.type == "engine") {   // the built-in instruments (Instruments.cpp)
+            while (activeCount(s, t) >= 16) killOldest(s, t);
+            v = makeEngineVoice(c, bank, note, vel, t, dur, o, sr);
         } else if (c.type == "sample") {
             if (c.cut) killActive(s, t);
             while (activeCount(s, t) >= 24) killOldest(s, t);

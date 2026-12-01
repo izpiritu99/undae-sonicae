@@ -323,6 +323,7 @@ private:
         Menu m;
         m.item("Synth channel", [this] { add(newChannel(doc.p, "synth", "Synth")); });
         m.item("Keys sampler", [this] { add(newChannel(doc.p, "sample", "Keys", "inst:keys")); });
+        { Menu ex; for (auto& sp : instSpecs()) { const std::string ty = sp.type; const std::string nm = sp.name; ex.item(sp.name, [this, ty, nm] { auto c = newChannel(doc.p, "engine", nm); c.inst = newInst(ty); add(c); }); } m.sub("Experimental instruments", ex); }
         m.item(u8("Plug-in instrument (CLAP / VST)…"), [this] { choosePlugin(&addB, true, [this](const juce::var& slot) { auto c = newChannel(doc.p, "plugin", slot.getProperty("name", "Plug-in").toString().substring(0, 18).toStdString()); c.plug = slot; add(c); }); });
         m.item(u8("Upload audio samples…"), [this] { upload(); });
         Menu kit; for (auto& s : doc.bank.kit()) { const auto sid = s->id; const auto nm = s->name; kit.sound(juce::String(nm), [this, sid, nm] { auto c = newChannel(doc.p, "sample", nm, sid); c.gate = sid.rfind("inst:", 0) == 0; add(c); }, [this, sid] { doc.eng.previewSample(sid); }); }

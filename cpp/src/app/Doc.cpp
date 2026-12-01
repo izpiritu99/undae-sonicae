@@ -159,6 +159,29 @@ const std::vector<FxSpec>& fxSpecs() {
 }
 const FxSpec* fxSpec(const std::string& t) { for (auto& s : fxSpecs()) if (t == s.type) return &s; return nullptr; }
 
+// envelope, velocity and level: the end of every built-in instrument's list
+static std::vector<FxParam> ampParams(double a = 0.005, double d = 0.4, double s = 0.7, double r = 0.3) {
+    return { { "#", "Amplitude", 0, 0, 0, false, {} }, { "a", "Attack", 0.001, 4, a, true, {} }, { "d", "Decay", 0.01, 6, d, true, {} }, { "s", "Sustain", 0, 1, s, false, {} }, { "r", "Release", 0.01, 8, r, true, {} },
+             { "vel", "Velocity", 0, 2, 0.6, false, {} }, { "gain", "Level", 0, 1.5, 0.7, false, {} } };
+}
+static FxSpec withAmp(FxSpec s, std::vector<FxParam> amp = ampParams()) { for (auto& p : amp) s.params.push_back(p); return s; }
+const std::vector<FxSpec>& instSpecs() {
+    static const std::vector<FxSpec> v = {
+        withAmp({ "chaos", "Attractor", { { "#", "Chaos oscillators", 0, 0, 0, false, {} },
+            { "sys1", "Oscillator 1", 0, 0, 0, false, { "Rossler spiral", "Lorenz butterfly", "Duffing spring" } }, { "chaos1", "Chaos 1", 0, 1, 0.5, false, {} },
+            { "sys2", "Oscillator 2", 0, 0, 0, false, { "Duffing spring", "Rossler spiral", "Lorenz butterfly" } }, { "chaos2", "Chaos 2", 0, 1, 0.3, false, {} }, { "ratio2", "Osc 2 pitch", -24, 24, 7, false, {} },
+            { "#", "Interaction", 0, 0, 0, false, {} }, { "mix2", "Osc 2 level", 0, 1, 0.3, false, {} }, { "am", "AM", 0, 1, 0, false, {} }, { "fm", "FM", 0, 1, 0.2, false, {} }, { "evolve", "Evolve", 0, 1, 0.2, false, {} }, { "width", "Width", 0, 1, 0.5, false, {} },
+            { "#", "Filter", 0, 0, 0, false, {} }, { "cut", "Cutoff", 60, 18000, 6000, true, {} }, { "res", "Resonance", 0, 1, 0.2, false, {} }, { "fenv", "Envelope", -1, 1, 0.3, false, {} } } }),
+    };
+    return v;
+}
+const FxSpec* instSpec(const std::string& t) { for (auto& s : instSpecs()) if (t == s.type) return &s; return nullptr; }
+us::FxSlot newInst(const std::string& type) {
+    us::FxSlot f; f.id = us::newId(); f.type = type; f.on = true;
+    if (auto* s = instSpec(type)) for (auto& q : s->params) { if (q.k[0] == '#') continue; if (q.opts.empty()) f.p.set(q.k, q.def); else f.p.set(q.k, juce::String(q.opts[0])); }
+    return f;
+}
+
 const std::vector<FxChain>& fxChains() {
     using V = juce::var; using S = juce::String;
     static const std::vector<FxChain> v = {

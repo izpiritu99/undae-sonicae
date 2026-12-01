@@ -15,6 +15,11 @@ struct FxParam { const char* k; const char* label; double lo, hi, def; bool expo
 struct FxSpec { const char* type; const char* name; std::vector<FxParam> params; };
 const std::vector<FxSpec>& fxSpecs();
 const FxSpec* fxSpec(const std::string& type);
+// the built-in instruments of channel type "engine": same shape as effects; a parameter whose key starts with '#' starts a
+// new card titled by its label (it is not a setting)
+const std::vector<FxSpec>& instSpecs();
+const FxSpec* instSpec(const std::string& type);
+us::FxSlot newInst(const std::string& type);
 us::FxSlot newFx(const std::string& type);
 // Effect chains: ready-made strips (original settings) that add several slots at once, and the Mixer menu categories.
 struct FxChain { const char* name; const char* note; std::vector<std::pair<std::string, std::vector<std::pair<const char*, juce::var>>>> slots; };

@@ -9,6 +9,7 @@
 #include "engine/SoundDesign.h"
 #include "engine/Effects.h"
 #include "engine/Voices.h"
+#include "engine/Instruments.h"
 #include "engine/Writer.h"
 #include "engine/Album.h"
 #include "app/Actions.h"
@@ -734,6 +735,27 @@ int main(int argc, char** argv) {
             }
             check(slow.empty(), std::to_string(ui::fxSpecs().size()) + " built-in effects all run at least 20x real time (slowest " + slowest + " at " + std::to_string((int)worst) + "x)" + (slow.empty() ? "" : "; too slow: " + slow));
         }
+    }
+    // built-in instruments (channel type engine): each note is finite, audible while held and quiet after its release
+    {
+        const double sr = 48000; const int N = 48000;
+        auto engCh = [&](const std::string& k) { us::Channel c; c.type = "engine"; c.inst = ui::newInst(k); return c; };
+        auto render = [&](const us::Channel& c, int note, double dur) {
+            std::vector<float> L((size_t)N, 0.f), R((size_t)N, 0.f), M((size_t)N, 0.f); us::NoteOpts o; auto v = us::makeEngineVoice(c, bank.get(), note, 0.9, 0, dur, o, sr);
+            if (v) for (int off = 0; off < N; off += 512) v->render(L.data() + off, R.data() + off, M.data() + off, std::min(512, N - off), off / sr, sr);
+            for (int i = 0; i < N; i++) L[(size_t)i] += M[(size_t)i]; return std::make_pair(L, R); };
+        auto rmsDb = [&](const std::vector<float>& v, double a, double b) { double s2 = 0; int c = 0; for (int i = (int)(a * sr); i < (int)(b * sr); i++, c++) s2 += (double)v[(size_t)i] * v[(size_t)i]; return 10 * std::log10(s2 / std::max(1, c) + 1e-30); };
+        auto finite = [](const std::vector<float>& v) { for (float x : v) if (!std::isfinite(x)) return false; return true; };
+        auto toneAt = [&](const std::vector<float>& v, double hz, double a, double b) { double c = 0, s2 = 0; for (int i = (int)(a * sr); i < (int)(b * sr); i++) { const double w = 2 * 3.14159265358979 * hz * i / sr; c += v[(size_t)i] * std::cos(w); s2 += v[(size_t)i] * std::sin(w); } return 2 * std::sqrt(c * c + s2 * s2) / ((b - a) * sr); };
+        (void)toneAt;
+        {   // Attractor: the Rossler and Lorenz oscillators both sound, differently, and stop after the release
+            auto c = engCh("chaos"); auto a = render(c, 57, 0.5); auto c2 = c; c2.inst.p.set("sys1", juce::String("Lorenz butterfly")); auto b = render(c2, 57, 0.5);
+            double diff = 0; for (int i = 0; i < N; i++) diff += std::abs(a.first[(size_t)i] - b.first[(size_t)i]);
+            const double hA = rmsDb(a.first, 0.1, 0.45), hB = rmsDb(b.first, 0.1, 0.45), after = std::max(rmsDb(a.first, 0.95, 1.0), rmsDb(b.first, 0.95, 1.0));
+            check(finite(a.first) && finite(b.first) && hA > -40 && hB > -40 && after < -60 && diff > 100, "Attractor: Rossler " + std::to_string(hA) + " dB and Lorenz " + std::to_string(hB) + " dB while held, "
+                  + std::to_string(after) + " dB after the release");
+        }
+        // INSTRUMENT CHECKS
     }
     std::cout << (fails ? "FAILED: " + std::to_string(fails) : std::string("all passed")) << "\n";
     return fails ? 1 : 0;

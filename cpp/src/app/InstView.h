@@ -52,7 +52,7 @@ public:
         vol.sized(Knob::Xs); pan.sized(Knob::Xs);
         vol.onChange = [this](double v) { if (auto* c = doc.chan()) { c->vol = v; doc.live(); doc.autoWrite("ch:" + c->id + ":vol", v); } }; vol.onDone = [this] { doc.commit(); };
         pan.onChange = [this](double v) { if (auto* c = doc.chan()) { c->pan = v; doc.live(); doc.autoWrite("ch:" + c->id + ":pan", v); } }; pan.onDone = [this] { doc.commit(); };
-        testB.sm = true; testB.onClick = [this] { if (auto* c = doc.chan()) { const int n = c->type == "synth" ? 60 : c->root; doc.eng.noteOn(c->id, n, 0.85); juce::Timer::callAfterDelay(600, [this, id = c->id, n] { doc.eng.noteOff(id, n); }); } };
+        testB.sm = true; testB.onClick = [this] { if (auto* c = doc.chan()) { const int n = c->type == "synth" || c->type == "engine" ? 60 : c->root; doc.eng.noteOn(c->id, n, 0.85); juce::Timer::callAfterDelay(600, [this, id = c->id, n] { doc.eng.noteOff(id, n); }); } };
         // two pages: the instrument, and the project's modulators (LFOs, followers, step sequences...)
         for (auto* b : { &pageInst, &pageMod }) addAndMakeVisible(b);
         pageInst.setTooltip("This channel's instrument, arpeggiator and MIDI transformer"); pageMod.setTooltip("Modulators: LFOs, envelope followers, step sequences and MIDI sources that move any knob or fader");
@@ -93,7 +93,7 @@ private:
 
     void header() {
         auto* c = ch(); hasHead = c != nullptr; for (juce::Component* x : std::initializer_list<juce::Component*>{ &dot, &nameB, &tag, &busL, &busBox, &vol, &pan, &testB }) x->setVisible(hasHead); if (!c) return;
-        dot.c = hex(c->color); nameB.setButtonText(juce::String(c->name)); tag.setText(c->type == "synth" ? "Synth" : c->type == "plugin" ? "Plug-in" : "Sampler", juce::dontSendNotification);
+        dot.c = hex(c->color); nameB.setButtonText(juce::String(c->name)); tag.setText(c->type == "synth" ? "Synth" : c->type == "plugin" ? "Plug-in" : c->type == "engine" ? juce::String(instSpec(c->inst.type) ? instSpec(c->inst.type)->name : "Instrument") : juce::String("Sampler"), juce::dontSendNotification);
         busBox.clear(juce::dontSendNotification); int i = 1; for (auto& b : doc.p.buses) busBox.addItem(doc.busLabel(b.id) + u8(" · ") + juce::String(b.name), i++);
         for (size_t k = 0; k < doc.p.buses.size(); k++) if (doc.p.buses[k].id == c->bus) busBox.setSelectedItemIndex((int)k, juce::dontSendNotification);
         vol.set(c->vol); pan.set(c->pan); vol.setLink("ch:" + c->id + ":vol"); pan.setLink("ch:" + c->id + ":pan");
@@ -103,6 +103,7 @@ private:
         if (!c) { G.card("Instrument"); G.note(u8("No channel selected. Add one in the Rack with “+ Channel”.")); }
         else if (c->type == "plugin") plugUI();
         else if (c->type == "sample") samplerUI();
+        else if (c->type == "engine") engineUI();
         else if (sp()) synthUI();
         if (c) { arpUI(); xfUI(); }   // every instrument type
         cv.resized();
@@ -118,6 +119,23 @@ private:
         G.full(pp, 400);
         cv.grid.onLayout = [this, pp] { const int h = pp->idealHeight(); if (std::abs(h - pp->getHeight()) > 2) { for (auto& cd : cv.grid.cards) for (auto& e : cd.e) if (e.c == pp) e.h = h; juce::MessageManager::callAsync([sp = juce::Component::SafePointer<InstView>(this)] { if (sp) sp->cv.relayout(); }); } };
     }
+    // a built-in instrument: its settings from instSpecs(), in cards
+    void engineUI() {
+        auto& G = cv.grid; G.minCol = 290; auto* c = ch(); const std::string id = c->id; auto* sp = instSpec(c->inst.type);
+        if (!sp) { G.card("Instrument"); G.note("This instrument is not part of this version of Undae Sonicae."); return; }
+        auto I = [this, id]() -> us::FxSlot& { for (auto& x : doc.p.channels) if (x.id == id) return x.inst; return doc.p.channels[0].inst; };
+        bool open = false;
+        for (auto& q : sp->params) {
+            const std::string k = q.k;
+            if (k[0] == '#') { G.card(open ? juce::String(q.label) : juce::String(sp->name) + u8(" · ") + q.label); open = true; continue; }
+            if (!open) { G.card(sp->name); open = true; }
+            if (!q.opts.empty()) { std::vector<std::pair<juce::String, juce::String>> o; for (auto& x : q.opts) o.push_back({ juce::String(x), juce::String(x) });
+                G.pick(q.label, o, juce::String(c->inst.str(q.k, q.opts[0])), [this, I, k](const juce::String& v) { I().p.set(juce::Identifier(k), v); doc.commit(); }, 150); }
+            else G.knob(q.label, q.lo, q.hi, q.def, c->inst.num(q.k, q.def), live([I, k](double v) { I().p.set(juce::Identifier(k), v); }), done(), q.expo);
+        }
+        engineExtras(G, *c);
+    }
+    void engineExtras(CardGrid& G, const us::Channel& c) { (void)G; (void)c; }
     void samplerUI() {
         auto& G = cv.grid; G.minCol = 290; auto* c = ch(); const std::string id = c->id;
         G.card("Sound source");
