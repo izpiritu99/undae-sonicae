@@ -66,14 +66,16 @@ void songFromVar(Project& p, const juce::var& song) {
             AutoLane lane; lane.id = str(l, "id", ""); if (lane.id.empty()) lane.id = newId(); lane.target = str(l, "target", "");
             auto readPts = [](const juce::var& o, std::vector<AutoPt>& v) { if (auto* pts = o.getProperty("pts", juce::var()).getArray()) for (auto& q : *pts) v.push_back({ num(q, "t", 0), num(q, "v", 0) }); };
             if (auto* cl = l.getProperty("clips", juce::var()).getArray())
-                for (auto& c : *cl) { AutoClip z; z.id = str(c, "id", ""); if (z.id.empty()) z.id = newId(); z.color = str(c, "color", ""); z.start = num(c, "start", 0); z.len = std::max(1e-3, num(c, "len", 4)); z.mute = flag(c, "mute", false); readPts(c, z.pts); z.sortPts(); lane.clips.push_back(std::move(z)); }
+                for (auto& c : *cl) { AutoClip z; z.id = str(c, "id", ""); if (z.id.empty()) z.id = newId(); z.color = str(c, "color", ""); z.track = c.hasProperty("track") ? (int)num(c, "track", 0) : -1; z.start = num(c, "start", 0); z.len = std::max(1e-3, num(c, "len", 4)); z.mute = flag(c, "mute", false); readPts(c, z.pts); z.sortPts(); lane.clips.push_back(std::move(z)); }
             else {   // older files: one envelope over the whole song, now one clip from the start that covers it
-                AutoClip z; z.id = newId(); readPts(l, z.pts); z.sortPts(); const double B = p.bar();
+                AutoClip z; z.id = newId(); z.track = -1; readPts(l, z.pts); z.sortPts(); const double B = p.bar();
                 z.len = std::max({ 1.0, (double)p.songBars(), z.pts.empty() ? 0.0 : std::ceil(z.pts.back().t / B + 1e-6) }); if (z.pts.empty()) z.pts.push_back({ 0, 0 });
                 lane.clips.push_back(std::move(z));
             }
             p.autos.push_back(std::move(lane));
         }
+    // clips from before automation sat on tracks (each lane was its own row): each lane gets a track of its own below the music
+    { int next = p.tracks; for (auto& l : p.autos) { bool any = false; for (auto& c : l.clips) if (c.track < 0) { c.track = next; any = true; } if (any) next++; } p.tracks = next; }
     if (auto* arr = song.getProperty("markers", juce::var()).getArray()) for (auto& m : *arr) p.markers.push_back({ str(m, "id", newId()), str(m, "name", ""), num(m, "t", 0) });
 }
 
@@ -170,6 +172,7 @@ int Project::songBars() const {
     double m = 0;
     for (auto& c : clips) m = std::max(m, c.start + c.len);
     for (auto& a : audio) m = std::max(m, a.start + a.len);
+    for (auto& l : autos) for (auto& c : l.clips) m = std::max(m, c.start + c.len);
     return (int)std::ceil(m - 1e-6);
 }
 double AutoClip::at(double rel) const {
@@ -190,6 +193,18 @@ bool AutoLane::valueAt(double tick, double bar, double& v) const {
     return false;
 }
 AutoLane AutoLane::make(const std::string& target, double v, double bars) { AutoLane l; l.id = newId(); l.target = target; AutoClip c; c.id = newId(); c.len = std::max(1.0, bars); c.pts.push_back({ 0, v }); l.clips.push_back(c); return l; }
+int Project::freeTrack(double a, double b) const {
+    for (int t = 0; t < tracks; t++) { bool used = false;
+        for (auto& c : clips) used |= c.track == t && c.start < b && c.start + c.len > a;
+        for (auto& c : audio) used |= c.track == t && c.start < b && c.start + c.len > a;
+        for (auto& l : autos) for (auto& c : l.clips) used |= c.track == t && c.start < b && c.start + c.len > a;
+        if (!used) return t; }
+    return tracks;
+}
+AutoLane& Project::addAutoLane(const std::string& target, double v) {
+    AutoLane l = AutoLane::make(target, v, songBars()); auto& c = l.clips[0]; c.track = freeTrack(c.start, c.start + c.len); if (c.track >= tracks) tracks = c.track + 1;
+    autos.push_back(l); return autos.back();
+}
 AutoClip* AutoLane::clipAt(double b) { AutoClip* r = nullptr; for (auto& c : clips) if (!c.mute && b >= c.start && b < c.start + c.len) r = &c; return r; }
 const Pattern* Project::pattern(const std::string& id) const { for (auto& p : patterns) if (p.id == id) return &p; return nullptr; }
 const Bus* Project::findBus(const std::string& id) const { for (auto& b : buses) if (b.id == id) return &b; return nullptr; }
@@ -275,7 +290,7 @@ juce::var songToVar(const Project& p) {
     so->setProperty("tracks", p.tracks);
     const juce::var oldClips = song.getProperty("clips", juce::var()), oldAudio = song.getProperty("audio", juce::var());
     juce::Array<juce::var> clips;
-    for (auto& c : p.clips) { juce::var v = byId(oldClips, c.id); auto* co = v.getDynamicObject(); co->setProperty("id", S(c.id)); co->setProperty("pat", S(c.pat)); co->setProperty("track", c.track); co->setProperty("start", c.start); co->setProperty("len", c.len);
+    for (auto& c : p.clips) { juce::var v = byId(oldClips, c.id); auto* co = v.getDynamicObject(); co->setProperty("id", S(c.id)); co->setProperty("pat", S(c.pat)); co->setProperty("track", c.track); co->setProperty("track", c.track); co->setProperty("start", c.start); co->setProperty("len", c.len);
         if (c.off != 0) co->setProperty("off", c.off); else co->removeProperty("off"); if (c.mute) co->setProperty("mute", true); else co->removeProperty("mute"); if (!c.color.empty()) co->setProperty("color", S(c.color)); else co->removeProperty("color"); if (!c.group.empty()) co->setProperty("group", S(c.group)); else co->removeProperty("group"); clips.add(v); }
     so->setProperty("clips", clips);
     juce::Array<juce::var> audio;

@@ -3,10 +3,12 @@ own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Project
 
 ## Since 0.5.2
 
-- **Automation clips**: automation in the Song view now comes in clips, like patterns. Drag a clip by its coloured top
-  strip to move it, drag its right edge to resize it, and cut, copy, paste, duplicate, mute or delete it with the same
-  tools, keys and menus as pattern clips. Click inside a clip to add a point, right-click a point to remove it. Click an
-  empty spot in a lane to start a new clip. Older projects open with each lane as one clip.
+- **Automation clips**: automation now comes in clips that sit on the song's tracks like patterns, so you can put each
+  one under the music it shapes. Drag a clip by its name strip to move it to any track or time, and drag its right edge to
+  resize it. Cut, copy, paste, duplicate, mute or delete it with the same tools, keys and menus as pattern clips. Click
+  inside a clip to add a point, and right-click a point to remove it. Each automated control is listed in the Picker:
+  click it, then click a track to place another clip, or drag it onto a track. Older projects open with each lane as one
+  clip on a track of its own.
 - **Help box**: the box beside Undo shows the name and description of whatever the mouse is over, so you can tell what
   each icon does (for example the Slice tool in the Piano Roll and Song view). You can turn it off in Settings.
 - **Stuck notes**: a note played on the computer keys now stops when you let go, even if a menu (such as Wave) was

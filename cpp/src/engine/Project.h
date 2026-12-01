@@ -82,10 +82,11 @@ struct Bus {
 struct Clip { std::string id, pat, color; int track = 0; double start = 0, len = 1, off = 0; bool mute = false; std::string group; };
 struct AudioClip { std::string id, sample, name, bus = "master", color, group; int track = 0; double start = 0, len = 1, off = 0, gain = 1, bpm = 0; bool stretch = true, mute = false; };
 struct AutoPt { double t = 0, v = 0; };
-// automation clips: like pattern clips, each covers start..start+len (bars) of its lane, with points in ticks from its own
-// start; they can be moved, cut, copied, pasted and muted. Between clips the lane holds the last clip's end value, before
+// automation clips: like pattern clips, they sit on the song's tracks (any track, next to the music they shape) and cover
+// start..start+len (bars), with points in ticks from their own start; they can be moved, cut, copied, pasted and muted.
+// The lane (one per target) only groups the clips of one control. Between clips the lane holds the last clip's end value, before
 // the first one it holds the first clip's start value; a lane whose clips are all muted leaves the control alone.
-struct AutoClip { std::string id, color; double start = 0, len = 4; bool mute = false; std::vector<AutoPt> pts;
+struct AutoClip { std::string id, color; int track = 0; double start = 0, len = 4; bool mute = false; std::vector<AutoPt> pts;
                   double at(double rel) const;   // the value rel ticks after the clip's start (held before the first / after the last point)
                   void sortPts(); };
 struct AutoLane { std::string id, target; std::vector<AutoClip> clips;
@@ -121,6 +122,8 @@ struct Project {
     int beat() const { return PPQ * 4 / sigD; }
     int bar() const { return sigN * beat(); }
     int songBars() const;
+    int freeTrack(double a, double b) const;   // the first track with no clip between bars a and b (== tracks when all are taken)
+    AutoLane& addAutoLane(const std::string& target, double v);   // a lane with one clip over the song on a free track (adds a track if needed)
     const Pattern* pattern(const std::string& id) const;
     const Bus* findBus(const std::string& id) const;
     const Channel* findChannel(const std::string& id) const;

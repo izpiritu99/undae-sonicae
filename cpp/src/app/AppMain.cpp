@@ -623,7 +623,7 @@ public:
             const auto t = lastTouched(); auto tg = t.empty() ? std::optional<Doc::Target>() : doc.target(t);
             if (!tg) { toast("Move a knob or fader first, then press this again"); return; }
             if (id == "linkLast") { learning = t; toast(tg->label + u8(": move a knob or fader on your MIDI controller… (Esc cancels)")); return; }
-            if (!doc.lane(t)) { doc.p.autos.push_back(us::AutoLane::make(t, tg->get(), doc.p.songBars())); doc.commit(); toast("Automation lane for " + tg->label); }
+            if (!doc.lane(t)) { doc.p.addAutoLane(t, tg->get()); doc.commit(); toast("Automation lane for " + tg->label); }
             else toast(tg->label + " already has an automation lane");
             gotoView("song", {});
         }
@@ -923,8 +923,8 @@ private:
     void linkItems(Menu& m, const std::string& target, double v) {
         auto* lane = doc.lane(target);
         m.sep(); m.head("Automation");
-        m.item(lane ? "Show its automation lane" : "Create automation lane", [this, target, v] { if (!doc.lane(target)) { doc.p.autos.push_back(us::AutoLane::make(target, v, doc.p.songBars())); doc.commit(); } gotoView("song", {}); });
-        m.item("Start the song at this value", [this, target, v] { if (auto* l = doc.lane(target)) { auto* c = l->clipAt(0); if (!c) { us::AutoClip z; z.id = us::newId(); z.len = 1; l->clips.push_back(z); c = &l->clips.back(); }
+        m.item(lane ? "Show its automation lane" : "Create automation lane", [this, target, v] { if (!doc.lane(target)) { doc.p.addAutoLane(target, v); doc.commit(); } gotoView("song", {}); });
+        m.item("Start the song at this value", [this, target, v] { if (auto* l = doc.lane(target)) { auto* c = l->clipAt(0); if (!c) { us::AutoClip z; z.id = us::newId(); z.len = 1; z.track = doc.p.freeTrack(0, 1); doc.p.tracks = std::max(doc.p.tracks, z.track + 1); l->clips.push_back(z); c = &l->clips.back(); }
             c->pts.erase(std::remove_if(c->pts.begin(), c->pts.end(), [](auto& p) { return p.t <= 0; }), c->pts.end()); c->pts.insert(c->pts.begin(), { 0, v }); doc.commit(); } }, lane != nullptr);
         m.head("Modulation");   // universal modulation: any modulator can move this control
         { Menu mm; auto tg = doc.target(target);

@@ -346,7 +346,9 @@ void Doc::autoWrite(const std::string& t, double v) {
     // into the clip under the play position; past its end a clip being recorded grows, elsewhere a new one starts on the bar
     us::AutoClip* c = l->clipAt(b);
     if (!c) for (auto& z : l->clips) if (!z.mute && z.id == recAutoClip[t] && b >= z.start) { z.len = std::max(z.len, std::ceil(b + 1e-6) - z.start); c = &z; }
-    if (!c) { us::AutoClip z; z.id = us::newId(); z.start = std::floor(b); z.len = 1; l->clips.push_back(z); c = &l->clips.back(); }
+    if (!c) { us::AutoClip z; z.id = us::newId(); z.start = std::floor(b); z.len = 1;   // on the track its other clips use, else a free one
+        z.track = -1; for (auto& o : l->clips) z.track = o.track; if (z.track < 0) z.track = p.freeTrack(z.start, z.start + 1); p.tracks = std::max(p.tracks, z.track + 1);
+        l->clips.push_back(z); c = &l->clips.back(); }
     recAutoClip[t] = c->id; const double rel = tick - c->start * B, from = lastAutoTick[t] - c->start * B;
     // replace points the pass has moved over since the last write (recording overwrites), then add this one
     c->pts.erase(std::remove_if(c->pts.begin(), c->pts.end(), [&](const us::AutoPt& q) { return q.t > from && q.t <= rel; }), c->pts.end());
