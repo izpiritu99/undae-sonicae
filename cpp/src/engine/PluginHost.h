@@ -38,6 +38,9 @@ public:
     std::string useServer(const std::string& addr, const std::string& code, std::string* name = nullptr);
     bool remote() const { std::lock_guard<std::mutex> lk(m); return remoteOn; }
     juce::File binDir() const { return bin; }
+    // folders the user added (Settings › Plug-ins › Plug-in folders): every scan looks in them too
+    void setUserFolders(std::vector<std::string> f) { std::lock_guard<std::mutex> lk(m); userDirs = std::move(f); }
+    std::vector<std::string> userFolders() const { std::lock_guard<std::mutex> lk(m); return userDirs; }
     static juce::File findBinDir();   // native/bin next to the app (packaged) or up from the build folder (development)
 private:
 #if defined(_WIN32)
@@ -45,7 +48,7 @@ private:
 #else
     struct Proc { int pid = -1, in = -1; HostEndpoint ep; };
 #endif
-    mutable std::mutex m; Proc clapP, win64, win32; bool remoteOn = false; HostEndpoint rClap, rWin64, rWin32; std::atomic<int> pending{ 0 }; juce::File bin; bool started = false;
+    mutable std::mutex m; Proc clapP, win64, win32; bool remoteOn = false; HostEndpoint rClap, rWin64, rWin32; std::atomic<int> pending{ 0 }; juce::File bin; bool started = false; std::vector<std::string> userDirs;
     std::atomic<bool> juceOn{ false };
     void startJuceHost(const std::string& serial);
     static Proc spawn(const std::string& exe, const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env, double timeoutSec);

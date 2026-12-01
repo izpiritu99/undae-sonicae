@@ -462,6 +462,13 @@ std::vector<juce::var> scanPlugins() {
         PluginInstance c; if (!c.attach(ep)) return;
         juce::Array<juce::var> paths;   // one folder, or several, one per line (the Windows VST folders)
         for (auto& f : juce::StringArray::fromLines(juce::String::fromUTF8(ep.folder.c_str()))) if (f.isNotEmpty()) paths.add(f);
+        for (auto& u : HostSet::get().userFolders()) {   // the user's folders, for every host (Wine sees this computer's files under Z:)
+            juce::String f = juce::String::fromUTF8(u.c_str());
+#if !defined(_WIN32)
+            if (windows && !HostSet::get().juceHost()) f = "Z:" + f.replace("/", "\\");
+#endif
+            if (!paths.contains(f)) paths.add(f);
+        }
         auto r = c.request(obj({ { "op", "scan" }, { "paths", paths } }), timeout);
         if (auto* a = r.getProperty("plugins", juce::var()).getArray())
             for (auto& pl : *a) {

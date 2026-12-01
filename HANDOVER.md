@@ -1341,3 +1341,17 @@ file, Link mode with a hardware controller, the analog effects by ear, the cross
   `Combo` (Theme.h) whose own popup chooses on left-click and calls `onPreview` on right-click (sound lists play the
   sound and stay open; other lists do nothing); `Menu::sound` gives menus the same for sounds (Rack add / Sound menus).
   Library rows: left-click plays, right-click opens a menu (Play, add to Rack, use on the selected channel, remove).
+
+### Owner feedback, 2026-11-30 (second round)
+
+- **Plug-in folders**: `HostSet::setUserFolders` (from the setting `plugFolders`, one per line, at start-up and when
+  Settings › Plug-ins changes them); `scanPlugins` adds them to every host's `paths` (as `Z:...` for the Wine hosts).
+- **Short mixer decks**: `Strip::layoutH` shrinks the fader to 44 px, then drops the scope, then puts → Master and the
+  sends under the name (`routesTop`; all strips switch together). The strips view's minimum height is 120.
+- **Unmonitored inputs**: the bus meter and waveform include the input (at the fader's level) when `mon` is off;
+  `canRest` is false while any bus has an input, so meters keep moving.
+- **Recording delay**: `finishTake` drops (input + output latency) samples from the start of a take, plus
+  `recOffsetMs`; `Engine::recShiftSec` (output latency + offset) moves recorded notes earlier. Settings › Audio ›
+  Recording delay: `recComp` (on) and `recOffsetMs`.
+- Plug-in sharing (the server the Android app connects to) lived in the removed Electron edition; the native app has
+  only the client for now.

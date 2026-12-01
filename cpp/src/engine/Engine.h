@@ -63,6 +63,7 @@ public:
     std::atomic<float> clickGain{ 1.f };
     std::atomic<int> clickWhenRec{ 1 };       // while recording audio: 0 play, 1 count-in only, 2 silent
     std::atomic<bool> recordingAudio{ false }; // set by the app while an audio take runs
+    std::atomic<double> recShiftSec{ 0 };      // recorded notes land this much earlier: the output delay (what was heard lags what was computed)
     std::atomic<int> clickOut{ 0 };           // 0 main outputs, 1 the cue pair (setCueOut, e.g. outputs 3-4)
     void setCueOut(float* l, float* r) { cueL = l; cueR = r; }   // audio thread, before process; nullptr: no such outputs
     // live input (audio thread, before process): buses with an input and monitoring on hear it

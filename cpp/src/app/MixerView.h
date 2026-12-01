@@ -169,18 +169,31 @@ private:
             fader.setRange(0, 1.25, 0.005); fader.setDoubleClickReturnValue(true, 1.0); fader.setPopupMenuEnabled(false); fader.addMouseListener(this, false);
         }
         juce::Rectangle<int> scopeR, ledsR, meterR, dbR;
-        int layoutH(int H) {   // lays out the strip for a height; returns the height it needs
+        // Lays out the strip for a height; returns the height it needs. In a short deck the fader gives way first (down to
+        // 44 px), then the waveform goes; if it still does not fit, the output and sends move up under the name, so they stay
+        // in view and only the fader end needs scrolling.
+        int layoutH(int H, bool forceTop = false) {
+            const int fixedH = place(true, 0, false);
+            if (forceTop) { const int f2 = place(false, 0, true); return place(false, std::max(44, H - f2), true); }
+            if (H - fixedH >= 110) return place(true, H - fixedH, false);
+            if (H - (fixedH - 36) >= 44) return place(false, H - (fixedH - 36), false);
+            return place(false, 44, true);
+        }
+        bool routesTop = false;
+        int place(bool scope, int frowH, bool top) {
+            routesTop = top && !master;
             const int w = getWidth(), in = 6, c = 22; int y = 6; name.setBounds(in, y, w - 2 * in, 20); y += 24;
-            scopeR = { in, y, w - 2 * in, 30 }; y += 36;
+            const int kw = pan.idealWidth(), kh = pan.idealHeight();
+            auto routes = [&] { toM.setBounds(in, y, w - 2 * in, 18); y += 22; for (int i = 0; i < sends.size(); i++) { sends[i]->setBounds((w - kw) / 2, y, kw, width.idealHeight()); y += width.idealHeight() + 4; } addSend.setBounds(in, y, w - 2 * in, 18); y += 22; };
+            if (routesTop) { routes(); y += 6; }
+            if (scope) { scopeR = { in, y, w - 2 * in, 30 }; y += 36; } else scopeR = {};
             ledsR = { in, y, w - 2 * in, std::max(22, leds.size() * 19) }; for (int i = 0; i < leds.size(); i++) leds[i]->setBounds(in, y + i * 19, w - 2 * in, 17); y += ledsR.getHeight() + 6;
-            const int kw = pan.idealWidth(), kh = pan.idealHeight(); pan.setBounds(w / 2 - kw - 1, y, kw, kh); width.setBounds(w / 2 + 1, y, kw, kh); y += kh + 6;
+            pan.setBounds(w / 2 - kw - 1, y, kw, kh); width.setBounds(w / 2 + 1, y, kw, kh); y += kh + 6;
             { const int bw = 18; int n = soloB.isVisible() ? 4 : 3, x = (w - (n * bw + (n - 1) * 2)) / 2; for (auto* b : { &muteB, &soloB, &invB, &monoB }) { if (!b->isVisible()) continue; b->setBounds(x, y, bw, c); x += bw + 2; } y += c + 6; }
             if (!master) { const int iw = 32, aw = 20, mw = 30, x0 = (w - (iw + aw + mw + 4)) / 2; inB.setBounds(x0, y, iw, c); armB.setBounds(x0 + iw + 2, y, aw, c); monB.setBounds(x0 + iw + aw + 4, y, mw, c); y += c + 6; }
-            int routesH = 0; if (!master) routesH = 6 + 18 + 4 + sends.size() * (width.idealHeight() + 4) + 20;
-            const int frowH = std::max(110, H - y - 30 - routesH - 6);
             const int fx = (w - (26 + 8 + 10)) / 2; fader.setBounds(fx, y, 26, frowH); meterR = { fx + 34, y, 10, frowH }; y += frowH + 6;
             dbR = { in, y, w - 2 * in, 26 }; y += 30;
-            if (!master) { y += 6; toM.setBounds(in, y, w - 2 * in, 18); y += 22; for (int i = 0; i < sends.size(); i++) { sends[i]->setBounds((w - kw) / 2, y, kw, width.idealHeight()); y += width.idealHeight() + 4; } addSend.setBounds(in, y, w - 2 * in, 18); y += 22; }
+            if (!master && !routesTop) { y += 6; routes(); }
             return y + 4;
         }
         void paint(juce::Graphics& g) override {
@@ -201,7 +214,7 @@ private:
             g.setFont(mono(FS * 0.78f, false)); g.setColour(TEXT); g.drawText(dBs(fader.getValue()), dbR.withHeight(13), juce::Justification::centred);
             g.setColour(DIM); const juce::String pt = "peak "; const int pw = textW(mono(FS * 0.78f, false), pt), vw = textW(mono(FS * 0.78f, false), pkS(hold)); const int px = dbR.getCentreX() - (pw + vw) / 2;
             g.drawText(pt, px, dbR.getY() + 13, pw, 13, juce::Justification::centredLeft); g.setColour(hold >= 1 ? RECLT : ACCENT2); g.drawText(pkS(hold), px + pw, dbR.getY() + 13, vw + 2, 13, juce::Justification::centredLeft);
-            if (!master) { g.setColour(LINE); g.fillRect(6, toM.getY() - 5, getWidth() - 12, 1); }
+            if (!master) { g.setColour(LINE); g.fillRect(6, routesTop ? addSend.getBottom() + 3 : toM.getY() - 5, getWidth() - 12, 1); }
             if (armB.isVisible() && armB.on()) { const float l = std::min(1.f, std::sqrt(o->doc.eng.inputPeak(juce::String(o->doc.bus(id) ? o->doc.bus(id)->input : "1").getIntValue() - 1))); g.setColour(BAD.withAlpha(0.45f)); g.drawRoundedRectangle(armB.getBounds().toFloat().expanded(l * 3), 7, l * 5); }
         }
         void mouseDown(const juce::MouseEvent& e) override {
@@ -378,8 +391,9 @@ private:
     static std::string fxName(const std::string& type, const us::FxSlot& f) { if (type == "plugin") return f.str("name", "Plug-in"); if (auto* s = fxSpec(type)) return s->name; return type; }
     void layoutStrips() {
         const int gutter = back ? 70 : hasSends() && doc.pb("mixCables", true) ? 56 : 0;   // room under the strips for the cables to sag into
-        const int H = std::max(200, stripsView.getHeight() - (stripsView.isHorizontalScrollBarShown() ? 10 : 0) - 16 - gutter); const int sw = juce::roundToInt(96 * style().scale); int x = 8, maxH = H;
-        for (auto* s : list) { s->setSize(sw, H); const int need = s->layoutH(H); if (need > H) { s->setSize(sw, need); s->layoutH(need); maxH = std::max(maxH, need); } s->setTopLeftPosition(x, 8); x += sw + 6; }
+        const int H = std::max(120, stripsView.getHeight() - (stripsView.isHorizontalScrollBarShown() ? 10 : 0) - 16 - gutter); const int sw = juce::roundToInt(96 * style().scale); int x = 8, maxH = H;
+        bool top = false; for (auto* s : list) { s->setSize(sw, H); s->layoutH(H); top |= s->routesTop; }   // one strip short of room: all put their routes on top, alike
+        for (auto* s : list) { s->setSize(sw, H); const int need = s->layoutH(H, top); if (need > H) { s->setSize(sw, need); maxH = std::max(maxH, need); }   /* keeps the short layout: routes on top, the fader end scrolls */ s->setTopLeftPosition(x, 8); x += sw + 6; }
         addBusB.setBounds(x, 8, 38, std::min(H, 220)); backB.setBounds(x, 8 + std::min(H, 220) + 8, 38, 22); x += 46;
         strips.setSize(std::max(x, stripsView.getWidth()), maxH + 16 + gutter);
         backPanel.setBounds(0, 0, addBusB.getX() - 4, strips.getHeight()); if (back) backPanel.toFront(false);   // the buttons stay reachable

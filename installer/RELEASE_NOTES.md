@@ -1,6 +1,17 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
+## Since 0.5.1 (for the next release)
+
+- **Plug-in folders**: Settings › Plug-ins › Add plug-in folder… as many times as you like, on any drive; each is
+  searched (with its sub-folders) on every scan, and ✕ forgets one.
+- **Mixer in a short deck**: the fader gets shorter and the waveform steps aside first; if it still does not fit, every
+  strip shows → Master and + send right under its name, so they never fall off the bottom.
+- **Input meters without monitoring**: a bus with an input shows its level and waveform even with Monitor off; you
+  just do not hear it.
+- **Recording delay**: recorded audio and notes are moved earlier by the device's delay, so they land where you played;
+  Settings › Audio › Recording delay has an extra offset for devices that report it wrong.
+
 ## What's new in 0.5.1
 
 - **Graphical EQ**: the Parametric EQ and EQ show their curve over the live spectrum; drag the numbered bands, use the

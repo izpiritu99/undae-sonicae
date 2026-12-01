@@ -63,12 +63,13 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   bell), filters, envelopes, LFOs and a mod matrix, and 40+ original presets; a sampler with granular mode, multi-sample
   zones (round robin), a beat slicer and choke groups; an arpeggiator / step sequencer and a MIDI transformer (key
   range for splits, transpose, velocity curve) on any instrument.
-- **Plug-ins**: VST2 and VST3 on Windows and Linux, Audio Units, VST3 and VST2 on macOS (see Known limits). Each runs
-  in a separate host process, so a crashing plug-in cannot take a song down. On Android, Settings › Plug-in server
-  uses a computer's plug-ins over Wi-Fi.
+- **Plug-ins**: VST2 and VST3 on Windows and Linux, Audio Units, VST3 and VST2 on macOS (see Known limits), from the
+  standard folders and any you add in Settings › Plug-ins. Each runs in a separate host process, so a crashing plug-in
+  cannot take a song down. On Android, Settings › Plug-in server uses a computer's plug-ins over Wi-Fi (the sharing side
+  was part of the retired web edition and is not in the native app yet).
 - **Sound Design**: build one-shot sounds and send them to the rack. **Audio Lab**: key, tempo, audio to notes.
   **Library**: the 808 and Studio kits, stock sounds, your imports.
-- **Recording and MIDI**: audio and MIDI recording, loop record, blend or replace recorded notes, input monitoring,
+- **Recording and MIDI**: audio and MIDI recording lined up with what you heard (the device's delay is taken off), loop record, blend or replace recorded notes, input monitoring,
   a metronome that stays out of microphone takes (or plays on its own headphone outputs), MIDI keyboards (notes, pitch
   bend, controllers), one-click Link mode to map any control to a controller knob, an on-screen and a typing keyboard,
   `.mid` import and export.

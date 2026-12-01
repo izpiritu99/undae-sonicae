@@ -39,6 +39,7 @@ private:
 class SettingsView : public juce::Component, private juce::ChangeListener, private juce::Timer {
 public:
     static juce::String& startTab() { static juce::String t = "theme"; return t; }   // F10 / F11 open a tab directly
+    static bool& jumpTab() { static bool b = false; return b; }   // --settings-tab: an open Settings view switches to startTab()
     SettingsView(Doc& d, AppCtx& a) : doc(d), app(a) {
         doc.addChangeListener(this);
         static const std::pair<const char*, const char*> tabs[] = { { "theme", "Theme" }, { "general", "General" }, { "audio", "Audio" }, { "midi", "MIDI" }, { "hotkeys", "Hotkeys" }, { "file", "File" }, { "plugins", "Plug-ins" }, { "project", "Project" } };
@@ -184,6 +185,13 @@ private:
         if (auto* dm = app.devices) deviceRows(*dm); else note("No audio device manager.");
         note("Speakers, headphones or an audio interface. Recording inputs are chosen per bus in the Mixer (IN).");
         auto* st = small(statusText()); st->setJustificationType(juce::Justification::centredLeft); st->setFont(mono(FS * 0.8f, false)); row("Status", st, {}, 300);
+        sec("Recording delay");
+        { juce::String lat = "No device open";
+          if (auto* d = app.devices ? app.devices->getCurrentAudioDevice() : nullptr) { const double sr = std::max(1.0, d->getCurrentSampleRate());
+              lat = "This device reports " + juce::String(d->getInputLatencyInSamples() * 1000.0 / sr, 1) + " ms in + " + juce::String(d->getOutputLatencyInSamples() * 1000.0 / sr, 1) + " ms out"; }
+          row("Line up recorded audio", check("recComp", true), lat + u8(". Recorded takes are moved earlier by that much, so they sit where you played them against what you heard."), 30); }
+        row("Extra offset (ms)", range("recOffsetMs", -100, 100, 1, 0), u8("If takes still land late (or early), set the difference here: positive moves them earlier. Record a click with a microphone next to the speaker to measure it."));
+        note(u8("Less delay while you play: choose the low-latency driver mode above (see Drivers below) with a buffer of 128 or 256 samples. Monitoring through a bus always adds the device’s in + out delay; an interface’s own direct monitoring has none."));
         sec("Metronome");
         row("Click volume", range("clickVol", 0, 2, 0.05, 1));
         row("While recording audio", sel({ { "0", "Click as usual" }, { "1", "Count-in only, then silent" }, { "2", "Silent" } }, P().getValue("clickWhenRec", "1"), [this](auto v) { up("clickWhenRec", v.getIntValue()); }),
@@ -321,6 +329,26 @@ private:
             chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this](const juce::FileChooser& fc) { auto d = fc.getResult(); if (!d.isDirectory()) return; auto l = juce::StringArray::fromLines(P().getValue("sampleFolders")); l.addIfNotAlreadyThere(d.getFullPathName()); l.removeEmptyStrings(); up("sampleFolders", l.joinIntoString("\n"), false); doc.sendChangeMessage(); build(); }); }, true), "Remembered between sessions", 150);
     }
     void plugins() {
+        sec("Plug-in folders");
+#if JUCE_WINDOWS
+        note(u8("VST2 and VST3 plug-ins, 64-bit and 32-bit. The standard folders are always searched (Common Files\\VST3, VSTPlugins, Steinberg\\VSTPlugins, Common Files\\VST2); add any other folders below, on any drive. Sub-folders are searched too."));
+#elif JUCE_MAC
+        note(u8("Audio Units, VST3 and VST2. The standard folders (/Library/Audio/Plug-Ins and ~/Library/Audio/Plug-Ins) are always searched; add any other folders below. Sub-folders are searched too."));
+#elif JUCE_LINUX
+        note(u8("CLAP and VST3 plug-ins load directly (~/.clap, ~/.vst3, /usr/lib/clap, /usr/lib/vst3 are always searched); with Wine installed, Windows VST2 and VST3 plug-ins too (~/.vst-win). Add any other folders below. Sub-folders are searched too."));
+#endif
+#if !JUCE_ANDROID
+        { auto dirs = juce::StringArray::fromLines(P().getValue("plugFolders")); dirs.removeEmptyStrings();
+          if (dirs.isEmpty()) note("No extra folders yet.");
+          for (auto& d : dirs) { const juce::String path = d;
+              auto* rm = btn(u8("✕"), [this, path] { auto l = juce::StringArray::fromLines(P().getValue("plugFolders")); l.removeString(path); l.removeEmptyStrings(); setPlugFolders(l); build(); }); rm->setTooltip("Stop searching this folder");
+              row(u8("📁 ") + juce::File(d).getFileName(), rm, juce::File(d).isDirectory() ? d : d + "  (not found)", 30); }
+          row("Add a location", btn(u8("Add plug-in folder…"), [this] { chooser = std::make_unique<juce::FileChooser>("Plug-in folder", juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory));
+              chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this](const juce::FileChooser& fc) { auto d = fc.getResult(); if (!d.isDirectory()) return;
+                  auto l = juce::StringArray::fromLines(P().getValue("plugFolders")); l.addIfNotAlreadyThere(d.getFullPathName()); l.removeEmptyStrings(); setPlugFolders(l); build(); }); }, true), "Add as many as you like; each is searched on the next scan, which starts now", 150); }
+        row("Rescan plug-in folders", btn("Rescan", [] { PluginListRescan(); toast("Plug-in folders rescanned"); }), us::HostSet::get().winPending() ? juce::String("The plug-in hosts are still starting") : juce::String(), 90);
+        note(u8("Then add an effect with “Plug-in” on any bus in the Mixer, or an instrument with “+ Channel” › “Plug-in instrument” in the Rack. Parameters appear as knobs and can be automated and linked to MIDI controllers; “Open window” shows the plug-in’s own window."));
+#endif
         sec("Use plug-ins from another computer");
         note(u8("Run the desktop app on a Linux computer on the same Wi-Fi, switch on “Share this computer’s plug-ins” there, and enter its address and pairing code here. Its Linux and Windows plug-ins then work in this app: sound goes there and back over the network. Plug-in windows open on that computer’s screen; here you get their knobs."));
         auto* addr = own(new Field()); addr->setText(P().getValue("plugServer"), false); addr->setTextToShowWhenEmpty("e.g. 192.168.1.20", DIM); addr->onDone = [this](const juce::String& t) { up("plugServer", t.trim(), false); };
@@ -333,14 +361,14 @@ private:
             std::thread([this, a, c, sp = juce::Component::SafePointer<SettingsView>(this)] { std::string name; const auto err = us::HostSet::get().useServer(a, c, &name);
                 juce::MessageManager::callAsync([this, sp, err, name] { if (!sp) return; if (err.empty()) { up("plugServerOn", true, false); doc.eng.reloadPlugins(); toast("Connected to " + juce::String(name)); } else message("Plug-in server", err); build(); }); }).detach(); }, true), {}, 100);
         row("Status", status, {}, 220);
-        sec(u8("Share this computer’s plug-ins")); note("Sharing runs in the desktop (Electron) edition for now: open Undae Sonicae there, Settings > Plug-ins > Share on the network. This native edition connects to it as above.");
+        sec(u8("Share this computer’s plug-ins")); note("Not in this version yet: sharing ran in the desktop (Electron) edition, which has been retired. Connecting to a computer that still runs it works as above.");
         sec("Built-in effects"); { juce::StringArray n; for (auto& s : fxSpecs()) n.add(s.name); note(n.joinIntoString(u8(" · ")) + u8(". Add these on any bus in the Mixer with “+ Add effect”, and in Sound Design.")); }
-        sec("CLAP and VST plug-ins");
-        note(u8("Linux CLAP and VST3 plug-ins load directly and, when Wine is installed, Windows VST2 and VST3 plug-ins, 64-bit and 32-bit. Put .clap files in ~/.clap, Linux .vst3 folders in ~/.vst3 (or /usr/lib/vst3), and Windows .dll or .vst3 files in ~/.vst-win, then add an effect with “Plug-in (CLAP / VST)” on any bus in the Mixer, or an instrument with “+ Channel” > “Plug-in instrument” in the Rack. Parameters appear as knobs and can be automated and linked to MIDI controllers; “Open window” shows the plug-in’s own window. Plug-in instruments get pitch bend, mod wheel and sustain from your MIDI keyboard. Exported audio includes plug-ins."));
-        row("Rescan plug-in folders", btn("Rescan", [] { PluginListRescan(); toast("Plug-in folders rescanned"); }), us::HostSet::get().winPending() ? juce::String("Wine is still starting") : juce::String(), 90);
         note("LV2 plug-ins cannot be loaded yet. On Android, plug-ins come from a computer sharing them (above).");
     }
     static void PluginListRescan() { PluginList::get().fetch([](const std::vector<juce::var>&) {}, true); }
+    void setPlugFolders(const juce::StringArray& l) {   // remember them, give them to the hosts and scan again
+        up("plugFolders", l.joinIntoString("\n"), false); std::vector<std::string> v; for (auto& d : l) v.push_back(d.toStdString());
+        us::HostSet::get().setUserFolders(v); PluginListRescan(); toast("Scanning the plug-in folders"); }
     void project() {
         auto& p = doc.p;
         sec("Current project");
@@ -378,7 +406,7 @@ private:
     }
     void changeListenerCallback(juce::ChangeBroadcaster*) override { if (tab == "project" && !isMouseButtonDownAnywhere()) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<SettingsView>(this)] { if (sp && !sp->hasKeyboardFocus(true)) sp->build(); }); } }
     static bool isMouseButtonDownAnywhere() { return juce::Desktop::getInstance().getMainMouseSource().isDragging(); }
-    void timerCallback() override { if (tab == "audio") for (auto* c : owned) if (auto* l = dynamic_cast<Cap*>(c)) if (l->getText().contains("Hz")) l->setText(statusText(), juce::dontSendNotification); }
+    void timerCallback() override { if (jumpTab() && tab != startTab()) { jumpTab() = false; tab = startTab(); build(); return; } if (tab == "audio") for (auto* c : owned) if (auto* l = dynamic_cast<Cap*>(c)) if (l->getText().contains("Hz")) l->setText(statusText(), juce::dontSendNotification); }
 };
 
 }   // namespace ui

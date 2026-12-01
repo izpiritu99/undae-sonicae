@@ -452,7 +452,12 @@ struct Engine::Graph {
             std::copy_n(L, n, b.tapL.data()); std::copy_n(R, n, b.tapR.data());
             const double out = B.mute || (anyBusSolo && !B.solo && B.kind == "insert") ? 0 : 1, g = b.vol * out * xfadeGain(B.xfade, xfader);
             for (int i = 0; i < n; i++) { float l = L[i], r = R[i]; panStereo(l, r, b.pan); L[i] = l * (float)g; R[i] = r * (float)g; }
-            if (peaks && b.index < npeaks) { float pk = 0, lo = 0, hi = 0; for (int i = 0; i < n; i++) { pk = std::max({ pk, std::abs(L[i]), std::abs(R[i]) }); const float m = (L[i] + R[i]) * 0.5f; lo = std::min(lo, m); hi = std::max(hi, m); } peaks[b.index] = pk;
+            if (peaks && b.index < npeaks) { float pk = 0, lo = 0, hi = 0; for (int i = 0; i < n; i++) { pk = std::max({ pk, std::abs(L[i]), std::abs(R[i]) }); const float m = (L[i] + R[i]) * 0.5f; lo = std::min(lo, m); hi = std::max(hi, m); }
+                // an input that is not monitored still shows on the meter and waveform (at the fader's level), unheard
+                if (!B.mon && !B.input.empty() && inPtr && inCount > 0) { const int ch = juce::String(B.input).getIntValue() - 1;
+                    if (ch >= 0 && ch < inCount && inPtr[ch]) { const float* a = inPtr[ch] + inOff; const float* b2 = B.stereo && ch + 1 < inCount && inPtr[ch + 1] ? inPtr[ch + 1] + inOff : a; const float gi = (float)(b.vol * out);
+                        for (int i = 0; i < n; i++) { pk = std::max({ pk, std::abs(a[i] * gi), std::abs(b2[i] * gi) }); const float m = (a[i] + b2[i]) * 0.5f * gi; lo = std::min(lo, m); hi = std::max(hi, m); } } }
+                peaks[b.index] = pk;
                 if (waveLo) { waveLo[b.index] = std::min(waveLo[b.index].load(), lo); waveHi[b.index] = std::max(waveHi[b.index].load(), hi); } }
             if (b.isMaster) { for (int i = 0; i < n; i++) { outL[i] = L[i]; outR[i] = R[i]; } continue; }
             if (B.toMaster) for (int i = 0; i < n; i++) { master->L[i] += L[i]; master->R[i] += R[i]; }
@@ -464,7 +469,7 @@ struct Engine::Graph {
     bool canRest() const {
         if (!clips.empty() || !held.empty()) return false;
         for (auto& s : strips) if (s->plug || !s->voices.empty()) return false;
-        for (auto& b : buses) { if (b->b->mon && !b->b->input.empty()) return false; for (auto& f : b->slots) if (f.type == "plugin") return false; }
+        for (auto& b : buses) { if (!b->b->input.empty()) return false; /* an input shows on its meter even when not monitored */ for (auto& f : b->slots) if (f.type == "plugin") return false; }
         return true;
     }
     // same structure, new values: point at the new snapshot (Engine::update decided the structure did not change)
@@ -625,7 +630,7 @@ void Engine::process(float* L, float* R, int n) {
       if (q.owns_lock()) {
         // where a played note lands in the pattern (recording)
         const double loopL = pt ? (pt->loop.on && pt->loop.b > pt->loop.a ? pt->loop.b - pt->loop.a : pt->bars * P.bar()) : P.bar();
-        const double recTick = std::fmod(aTick + (tNow - aTime) / spt, loopL > 0 ? loopL : P.bar());
+        const double recL = loopL > 0 ? loopL : P.bar(); double recTick = std::fmod(aTick + (tNow - aTime - recShiftSec.load()) / spt, recL); if (recTick < 0) recTick += recL;
         for (auto& e : liveQueue) {
             if (e.kind == 2) { liveBend = e.vel; for (auto& h : g.held) if (g.alive(h.s, h.v)) h.v->setBend(g.masterPitch * 100 + liveBend * Graph::bendRange(*h.s->c) * 100); continue; }
             if (e.kind == 3) { liveWheel = e.vel; for (auto& h : g.held) if (g.alive(h.s, h.v)) h.v->setWheel(liveWheel); continue; }

@@ -351,6 +351,7 @@ public:
         for (auto& m : juce::MidiInput::getAvailableDevices()) if (!props->getBoolValue("midiOff:" + m.identifier, false)) devices.setMidiInputDeviceEnabled(m.identifier, true);
         devices.addMidiInputDeviceCallback({}, this);
         recFifoBuf.setSize(8, 48000 * 8);
+        { auto dirs = juce::StringArray::fromLines(props->getValue("plugFolders")); std::vector<std::string> v; for (auto& d : dirs) if (d.isNotEmpty()) v.push_back(d.toStdString()); us::HostSet::get().setUserFolders(v); }   // Settings › Plug-ins › Plug-in folders
         us::HostSet::get().start(us::HostSet::findBinDir(), !props->getBoolValue("threads", true));   // Settings › Audio › Multi-threaded processing
         if (props->getBoolValue("plugServerOn", false)) {
             const auto a = props->getValue("plugServer").toStdString(), c = props->getValue("plugCode").toStdString();
@@ -464,8 +465,11 @@ public:
         callbacks++; const double took = juce::Time::getMillisecondCounterHiRes() - t0; if (took > worstMs) worstMs = took; totalMs = totalMs + took; lastLoad = (float)(took / (n * 1000.0 / sr));
         if (nOut >= 2) for (int i = 0; i < n; i++) maxPeak = std::max({ maxPeak.load(), std::abs(out[0][i]), std::abs(out[1][i]) });
     }
-    void audioDeviceAboutToStart(juce::AudioIODevice* d) override { sr = d->getCurrentSampleRate(); engine.prepare(d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); tmp.resize(8192); }
+    void audioDeviceAboutToStart(juce::AudioIODevice* d) override { sr = d->getCurrentSampleRate(); updateRecShift(d); engine.prepare(d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples()); tmp.resize(8192); }
     void audioDeviceStopped() override {}
+    // recorded MIDI notes: moved earlier by the output delay plus Settings › Audio › Extra offset (when Line up recorded audio is on)
+    void updateRecShift(juce::AudioIODevice* d) { if (!d) d = devices.getCurrentAudioDevice(); const double r = d ? std::max(1.0, d->getCurrentSampleRate()) : 48000.0;
+        double s = props->getBoolValue("recComp", true) && d ? std::max(0, d->getOutputLatencyInSamples()) / r : 0; s += props->getDoubleValue("recOffsetMs", 0) / 1000.0; engine.recShiftSec = s; }
     // test hooks
     void startPlaying() { togglePlay(); }
     void linkModeForTest() { setLinkMode(true); if (!doc.p.channels.empty()) { us::Link l; l.id = us::newId(); l.target = "bus:" + doc.p.buses.back().id + ":pan"; l.cc = 21; doc.p.links.push_back(l); } }
@@ -1092,7 +1096,7 @@ private:
 
     // --- recording: notes, audio (one take per armed bus), automation ---
     juce::AudioBuffer<float> recFifoBuf; juce::AbstractFifo recFifo{ 48000 * 8 }; std::atomic<bool> recAudioNow{ false }; std::atomic<int> recIns{ 0 };
-    juce::AudioBuffer<float> take; int takeLen = 0; double takeStartTick = 0; double takeRate = 48000; int takeNo = 1; bool waiting = false; double resumeAt = 0; double lastPos = 0;
+    juce::AudioBuffer<float> take; int takeLen = 0; double takeStartTick = 0; double takeRate = 48000; int takeLatency = 0; int takeNo = 1; bool waiting = false; double resumeAt = 0; double lastPos = 0;
     std::set<std::string> recCleared;   // channels whose old notes this take has already replaced
     void drainRecording() {
         auto notes = engine.takeRecorded();
@@ -1109,6 +1113,11 @@ private:
     }
     void finishTake() {   // one take per armed bus: from its input channel(s), onto the first free track, playing through that bus
         drainRecording();
+        // line the take up with what was heard: the input arrives (input + output latency) after the moment it answers
+        int skip = props->getBoolValue("recComp", true) ? takeLatency : 0; skip += juce::roundToInt(props->getDoubleValue("recOffsetMs", 0) * takeRate / 1000.0);
+        if (skip > 0) { skip = std::min(skip, takeLen); for (int c = 0; c < take.getNumChannels(); c++) std::memmove(take.getWritePointer(c), take.getReadPointer(c) + skip, sizeof(float) * (size_t)(takeLen - skip)); takeLen -= skip; }
+        else if (skip < 0) { const int pad = -skip; if (take.getNumSamples() < takeLen + pad) take.setSize(8, takeLen + pad, true, true);
+            for (int c = 0; c < take.getNumChannels(); c++) { std::memmove(take.getWritePointer(c) + pad, take.getReadPointer(c), sizeof(float) * (size_t)takeLen); std::fill_n(take.getWritePointer(c), pad, 0.f); } takeLen += pad; }
         if (takeLen < 2400) { takeLen = 0; return; }
         for (auto& b : doc.p.buses) {
             if (!b.arm || b.input.empty() || b.kind == "master") continue; const int ch = juce::jlimit(0, 7, juce::String(b.input).getIntValue() - 1); const int ch2 = b.stereo ? std::min(7, ch + 1) : ch;
@@ -1122,9 +1131,10 @@ private:
     bool armedAudio() const { if (!doc.rec || !props->getBoolValue("recAudio", true) || !doc.song) return false; for (auto& b : doc.p.buses) if (b.arm && !b.input.empty()) return true; return false; }
     void startTransport(bool force = false) {
         if (doc.rec && props->getBoolValue("waitInput", false) && !force && !engine.isPlaying()) { waiting = true; toast(u8("Waiting for you to play a note…")); return; }
+        updateRecShift(nullptr);   // Settings › Audio › Recording delay may have changed
         double from = doc.song ? doc.songStart * doc.p.bar() : 0;
         recCleared.clear();   // "Blend recorded notes" off: each new take clears a channel's old notes once, at its first note
-        if (armedAudio()) { recFifo.reset(); takeLen = 0; takeRate = devices.getCurrentAudioDevice() ? devices.getCurrentAudioDevice()->getCurrentSampleRate() : 48000; recAudioNow = true; engine.recordingAudio = true; takeStartTick = from; }
+        if (armedAudio()) { recFifo.reset(); takeLen = 0; auto* dv = devices.getCurrentAudioDevice(); takeRate = dv ? dv->getCurrentSampleRate() : 48000; takeLatency = dv ? std::max(0, dv->getInputLatencyInSamples()) + std::max(0, dv->getOutputLatencyInSamples()) : 0; recAudioNow = true; engine.recordingAudio = true; takeStartTick = from; }
         armRecording(); lastPos = from;
         engine.play(doc.song ? us::Mode::Song : us::Mode::Pattern, doc.pat, from, doc.rec && props->getBoolValue("countIn", false) ? 1 : 0);
     }
@@ -1232,7 +1242,7 @@ public:
             else if (a == "--record-audio") { m->armAudioRecording(); recTest = true; }
             else if (a == "--quit-after" && i + 1 < args.size()) quitAfter = args[++i].getDoubleValue();
             else if (a == "--snapshot" && i + 1 < args.size()) snap = juce::File::getCurrentWorkingDirectory().getChildFile(args[++i].unquoted());
-            else if (a == "--settings-tab" && i + 1 < args.size()) ui::SettingsView::startTab() = args[++i].unquoted();   // e.g. audio (snapshots, tests)
+            else if (a == "--settings-tab" && i + 1 < args.size()) { ui::SettingsView::startTab() = args[++i].unquoted(); ui::SettingsView::jumpTab() = true; }   // e.g. audio (snapshots, tests)
             else if (a == "--size" && i + 1 < args.size()) { auto s = args[++i]; win->setSize(s.upToFirstOccurrenceOf("x", false, false).getIntValue(), s.fromFirstOccurrenceOf("x", false, false).getIntValue()); }
             else if (a == "--channel" && i + 1 < args.size()) { const auto nm = args[++i].unquoted().toStdString(); for (auto& c : m->document().p.channels) if (c.name == nm) m->document().selectChannel(c.id); }
             else if (a == "--export" && i + 1 < args.size()) { auto f = juce::File::getCurrentWorkingDirectory().getChildFile(args[++i].unquoted()); try { m->exportTo(f, true, f.getFileExtension().substring(1).toLowerCase().toStdString()); std::cout << "exported " << f.getFullPathName() << " (" << f.getSize() / 1024 << " KB)\n"; } catch (const std::exception& e) { std::cout << "export failed: " << e.what() << "\n"; } }
