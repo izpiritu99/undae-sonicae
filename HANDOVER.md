@@ -493,8 +493,8 @@ Phase 5 (2026-11-16): packages, Android, touch, plug-ins over Wi-Fi.
   (about 8 blocks buffered, re-filled after a gap) instead of awaited. Settings › Plug-in server; remembered and
   reconnected at start. Checked: `undae-plugtest --server <ip> <code>` against the Electron app's sharing played Surge XT
   with sound 21 ms after the note.
-- Not yet: an on-screen piano keyboard in the native app, a signed release APK, testing on a physical phone, the native
-  app as a sharing server itself (it is a client; the Electron app shares).
+- Not yet: an on-screen piano keyboard in the native app, a signed release APK, testing on a physical phone. (The native
+  app shares its plug-ins itself since 2026-11-30: see "Plug-in sharing in the native app" at the end.)
 
 ## Things worth knowing about the code
 
@@ -1353,5 +1353,21 @@ file, Link mode with a hardware controller, the analog effects by ear, the cross
 - **Recording delay**: `finishTake` drops (input + output latency) samples from the start of a take, plus
   `recOffsetMs`; `Engine::recShiftSec` (output latency + offset) moves recorded notes earlier. Settings › Audio ›
   Recording delay: `recComp` (on) and `recOffsetMs`.
-- Plug-in sharing (the server the Android app connects to) lived in the removed Electron edition; the native app has
-  only the client for now.
+- Plug-in sharing moved into the native app: see the next section.
+
+### Plug-in sharing in the native app (2026-11-30)
+
+- `cpp/src/engine/ShareServer.{h,cpp}` is tools/share.js in C++, same protocol, so `HostSet::useServer` (Android, or
+  another desktop copy) connects unchanged: a plain-socket listener on 0.0.0.0:port (default 47800; Windows uses
+  SO_EXCLUSIVEADDRUSE so a second copy on the same port reports "already in use"). `GET /share.json?code=` answers
+  `{ok, name, clap, bundled, win:{folder}, win32:{folder}, winPending}` from `HostSet::local()` (this computer's own
+  hosts even while the app itself uses another computer's). A WebSocket upgrade to `/clap`, `/win` or `/win32` with the
+  right code is replayed to 127.0.0.1:<host port> as `GET /?t=<host token>` (Origin and Host dropped, the rest of the
+  handshake kept) and then piped both ways on one thread per connection (poll, TCP_NODELAY). Ten wrong codes from one
+  address in a minute lock it out for a minute (429). On Windows only `win` / `win32` exist (no CLAP host).
+- Settings › Plug-ins › "Share this computer's plug-ins" (not on Android): switch, port, the code with "New code", this
+  computer's IPv4 addresses (`ShareServer::addresses`, loopback, 169.254 and multicast left out) and a status line the 2 Hz timer
+  refreshes (listening, open plug-in connections, or the error). Properties `shareOn`, `sharePort`, `shareCode`; Main
+  starts sharing at launch when `shareOn` and stops it on quit. Turning it off stops listening; open connections run on.
+- Test without the GUI: `undae-plugtest --share 47800 123456` on one side, `undae-plugtest --server <ip> 123456 [name]`
+  on the other (default Surge XT; an effect gets a 220 Hz tone, an instrument a note).

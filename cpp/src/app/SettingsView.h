@@ -6,6 +6,7 @@
 #include "Keys.h"
 #include "engine/Analysis.h"
 #include "engine/PluginHost.h"
+#include "engine/ShareServer.h"
 #include "engine/Mp3.h"
 #include "PlugUI.h"
 
@@ -118,7 +119,7 @@ private:
 
     void build() {
         for (int i = 0; i < tabBtns.size(); i++) tabBtns[i]->setToggleState(ids[i] == tab, juce::dontSendNotification);
-        cards.clear(); page.removeAllChildren(); owned.clear();
+        cards.clear(); page.removeAllChildren(); shareStatus = nullptr; owned.clear();
         if (tab == "theme") theme(); else if (tab == "general") general(); else if (tab == "audio") audio(); else if (tab == "midi") midi(); else if (tab == "hotkeys") hotkeys(); else if (tab == "file") file(); else if (tab == "plugins") plugins(); else project();
         page.o = this; layout(); page.repaint();
     }
@@ -350,7 +351,7 @@ private:
         note(u8("Then add an effect with “Plug-in” on any bus in the Mixer, or an instrument with “+ Channel” › “Plug-in instrument” in the Rack. Parameters appear as knobs and can be automated and linked to MIDI controllers; “Open window” shows the plug-in’s own window."));
 #endif
         sec("Use plug-ins from another computer");
-        note(u8("Run the desktop app on a Linux computer on the same Wi-Fi, switch on “Share this computer’s plug-ins” there, and enter its address and pairing code here. Its Linux and Windows plug-ins then work in this app: sound goes there and back over the network. Plug-in windows open on that computer’s screen; here you get their knobs."));
+        note(u8("Run this app on a Windows or Linux computer on the same Wi-Fi, switch on “Share this computer’s plug-ins” there (Settings › Plug-ins), and enter its address and pairing code here. Its plug-ins then work in this app: sound goes there and back over the network. Plug-in windows open on that computer’s screen; here you get their knobs."));
         auto* addr = own(new Field()); addr->setText(P().getValue("plugServer"), false); addr->setTextToShowWhenEmpty("e.g. 192.168.1.20", DIM); addr->onDone = [this](const juce::String& t) { up("plugServer", t.trim(), false); };
         auto* code = own(new Field()); code->setText(P().getValue("plugCode"), false); code->setTextToShowWhenEmpty("6 digits", DIM); code->setInputRestrictions(6, "0123456789"); code->onDone = [this](const juce::String& t) { up("plugCode", t.trim(), false); };
         row("Computer address", addr, "Shown on that computer under Settings > Plug-ins", 180); row("Pairing code", code, {}, 110);
@@ -361,10 +362,40 @@ private:
             std::thread([this, a, c, sp = juce::Component::SafePointer<SettingsView>(this)] { std::string name; const auto err = us::HostSet::get().useServer(a, c, &name);
                 juce::MessageManager::callAsync([this, sp, err, name] { if (!sp) return; if (err.empty()) { up("plugServerOn", true, false); doc.eng.reloadPlugins(); toast("Connected to " + juce::String(name)); } else message("Plug-in server", err); build(); }); }).detach(); }, true), {}, 100);
         row("Status", status, {}, 220);
-        sec(u8("Share this computer’s plug-ins")); note("Not in this version yet: sharing ran in the desktop (Electron) edition, which has been retired. Connecting to a computer that still runs it works as above.");
+#if !JUCE_ANDROID
+        sec(u8("Share this computer’s plug-ins"));
+        note(u8("Lets the Android app, or this app on another computer on the same network, use the plug-ins installed here: enter one of the addresses below and the pairing code there, under “Use plug-ins from another computer”. Sound comes here and goes back; plug-in windows open on this screen. Plain network traffic, meant for a home network. Windows may ask to let the app through its firewall: allow it on private networks."));
+        row("Share", check("shareOn", false, [this](bool on) { applyShare(on); rebuildSoon(); }), {}, 30);
+        { auto* port = own(new Field()); port->setText(juce::String(P().getIntValue("sharePort", us::ShareServer::kDefaultPort)), false); port->setInputRestrictions(5, "0123456789");
+          port->onDone = [this](const juce::String& t) { const int p = t.getIntValue(); if (p < 1024 || p > 65535) { toast("Use a port from 1024 to 65535"); rebuildSoon(); return; }
+              if (p == P().getIntValue("sharePort", us::ShareServer::kDefaultPort)) return; up("sharePort", p, false); if (P().getBoolValue("shareOn")) applyShare(true); rebuildSoon(); };
+          row("Port", port, juce::String(us::ShareServer::kDefaultPort) + u8(" unless something else here uses it"), 90); }
+        { auto* code = small(shareCode()); code->setFont(mono(FS * 1.1f, true)); code->setJustificationType(juce::Justification::centredLeft);
+          row("Pairing code", hrow({ { code, 90 }, { btn("New code", [this] { const auto c = us::ShareServer::newCode(); up("shareCode", juce::String(c), false); us::ShareServer::get().setCode(c); toast("New pairing code: other devices need the new one"); rebuildSoon(); }), 90 } }), "Enter it on the other device", 186); }
+        { const int port = P().getIntValue("sharePort", us::ShareServer::kDefaultPort); juce::StringArray a;
+          for (auto& s : us::ShareServer::addresses()) a.add(juce::String(s) + (port == us::ShareServer::kDefaultPort ? juce::String() : ":" + juce::String(port)));
+          auto* ad = small(a.isEmpty() ? juce::String("No network connection") : a.joinIntoString("\n")); ad->setJustificationType(juce::Justification::centredLeft); ad->setFont(mono(FS * 0.9f, false));
+          row(juce::SystemStats::getComputerName(), ad, a.size() > 1 ? juce::String("Any of these that the other device can reach") : juce::String("This computer's address"), 200, std::max(1, a.size()) * 20 + 8); }
+        shareStatus = small(shareStatusText()); shareStatus->setJustificationType(juce::Justification::centredLeft); row("Status", shareStatus, {}, 220);
+#endif
         sec("Built-in effects"); { juce::StringArray n; for (auto& s : fxSpecs()) n.add(s.name); note(n.joinIntoString(u8(" · ")) + u8(". Add these on any bus in the Mixer with “+ Add effect”, and in Sound Design.")); }
         note("LV2 plug-ins cannot be loaded yet. On Android, plug-ins come from a computer sharing them (above).");
     }
+    Cap* shareStatus = nullptr;   // Settings › Plug-ins › Share: refreshed by the timer
+#if !JUCE_ANDROID   // Android cannot load desktop plug-ins, so it has none to share
+    juce::String shareCode() { auto c = P().getValue("shareCode"); if (c.length() != 6 || !c.containsOnly("0123456789")) { c = us::ShareServer::newCode(); up("shareCode", c, false); } return c; }
+    void applyShare(bool on) {
+        auto& sh = us::ShareServer::get();
+        if (!on) { sh.stop(); return; }
+        const auto err = sh.start(P().getIntValue("sharePort", us::ShareServer::kDefaultPort), shareCode().toStdString());
+        if (!err.empty()) message(u8("Share this computer’s plug-ins"), err);
+    }
+    static juce::String shareStatusText() {
+        auto& sh = us::ShareServer::get();
+        if (sh.running()) { const int n = sh.clients(); return "Sharing on port " + juce::String(sh.port()) + (n ? juce::String(u8(" · ")) + juce::String(n) + (n == 1 ? " plug-in connected" : " plug-ins connected") : juce::String()); }
+        return sh.error().empty() ? juce::String("Off") : juce::String(sh.error());
+    }
+#endif
     static void PluginListRescan() { PluginList::get().fetch([](const std::vector<juce::var>&) {}, true); }
     void setPlugFolders(const juce::StringArray& l) {   // remember them, give them to the hosts and scan again
         up("plugFolders", l.joinIntoString("\n"), false); std::vector<std::string> v; for (auto& d : l) v.push_back(d.toStdString());
@@ -406,7 +437,11 @@ private:
     }
     void changeListenerCallback(juce::ChangeBroadcaster*) override { if (tab == "project" && !isMouseButtonDownAnywhere()) { juce::MessageManager::callAsync([sp = juce::Component::SafePointer<SettingsView>(this)] { if (sp && !sp->hasKeyboardFocus(true)) sp->build(); }); } }
     static bool isMouseButtonDownAnywhere() { return juce::Desktop::getInstance().getMainMouseSource().isDragging(); }
-    void timerCallback() override { if (jumpTab() && tab != startTab()) { jumpTab() = false; tab = startTab(); build(); return; } if (tab == "audio") for (auto* c : owned) if (auto* l = dynamic_cast<Cap*>(c)) if (l->getText().contains("Hz")) l->setText(statusText(), juce::dontSendNotification); }
+    void timerCallback() override { if (jumpTab() && tab != startTab()) { jumpTab() = false; tab = startTab(); build(); return; }
+#if !JUCE_ANDROID
+        if (tab == "plugins" && shareStatus) { const auto t = shareStatusText(); if (t != shareStatus->getText()) shareStatus->setText(t, juce::dontSendNotification); }
+#endif
+        if (tab == "audio") for (auto* c : owned) if (auto* l = dynamic_cast<Cap*>(c)) if (l->getText().contains("Hz")) l->setText(statusText(), juce::dontSendNotification); }
 };
 
 }   // namespace ui

@@ -19,7 +19,7 @@ add_subdirectory(third_party/JUCE EXCLUDE_FROM_ALL)
 
 # The engine: no user interface, shared by the app and the command-line renderer.
 add_library(us_engine STATIC
-  src/engine/Dsp.cpp src/engine/Project.cpp src/engine/Samples.cpp src/engine/Voices.cpp src/engine/Effects.cpp src/engine/Engine.cpp src/engine/Analysis.cpp src/engine/SoundDesign.cpp src/engine/Mp3.cpp src/engine/PluginHost.cpp)
+  src/engine/Dsp.cpp src/engine/Project.cpp src/engine/Samples.cpp src/engine/Voices.cpp src/engine/Effects.cpp src/engine/Engine.cpp src/engine/Analysis.cpp src/engine/SoundDesign.cpp src/engine/Mp3.cpp src/engine/PluginHost.cpp src/engine/ShareServer.cpp)
 target_include_directories(us_engine PUBLIC src)
 target_link_libraries(us_engine
   PUBLIC juce::juce_core juce::juce_audio_basics juce::juce_audio_formats juce::juce_dsp

@@ -36,6 +36,8 @@ public:
     // Use another computer's plug-ins (the desktop app's "Share this computer's plug-ins"): "host[:port]" and the pairing
     // code; "" goes back to this computer's hosts. Returns "" or what went wrong; `name` gets the computer's name.
     std::string useServer(const std::string& addr, const std::string& code, std::string* name = nullptr);
+    // this computer's own hosts, whatever useServer chose: "clap", "win" or "win32" (the sharing gateway, ShareServer)
+    HostEndpoint local(const std::string& w) const { std::lock_guard<std::mutex> lk(m); return w == "clap" ? clapP.ep : w == "win" ? win64.ep : w == "win32" ? win32.ep : HostEndpoint(); }
     bool remote() const { std::lock_guard<std::mutex> lk(m); return remoteOn; }
     juce::File binDir() const { return bin; }
     // folders the user added (Settings › Plug-ins › Plug-in folders): every scan looks in them too

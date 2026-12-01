@@ -16,6 +16,7 @@
 #include "Keys.h"
 #include "engine/Mp3.h"
 #include "engine/Writer.h"
+#include "engine/ShareServer.h"
 #include "MixerView.h"
 #include "DesignView.h"
 #include "InstView.h"
@@ -353,6 +354,12 @@ public:
         recFifoBuf.setSize(8, 48000 * 8);
         { auto dirs = juce::StringArray::fromLines(props->getValue("plugFolders")); std::vector<std::string> v; for (auto& d : dirs) if (d.isNotEmpty()) v.push_back(d.toStdString()); us::HostSet::get().setUserFolders(v); }   // Settings › Plug-ins › Plug-in folders
         us::HostSet::get().start(us::HostSet::findBinDir(), !props->getBoolValue("threads", true));   // Settings › Audio › Multi-threaded processing
+#if !JUCE_ANDROID
+        if (props->getBoolValue("shareOn", false)) {   // Settings › Plug-ins › Share this computer's plug-ins
+            auto code = props->getValue("shareCode"); if (code.length() != 6) { code = us::ShareServer::newCode(); props->setValue("shareCode", code); }
+            us::ShareServer::get().start(props->getIntValue("sharePort", us::ShareServer::kDefaultPort), code.toStdString());
+        }
+#endif
         if (props->getBoolValue("plugServerOn", false)) {
             const auto a = props->getValue("plugServer").toStdString(), c = props->getValue("plugCode").toStdString();
             std::thread([this, a, c, sp = juce::Component::SafePointer<Main>(this)] { const auto err = us::HostSet::get().useServer(a, c); juce::MessageManager::callAsync([sp, err] { if (sp && err.empty()) sp->engine.reloadPlugins(); }); }).detach();
@@ -376,7 +383,11 @@ public:
 #if JUCE_MAC
         juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
-        stopTimer(); us::HostSet::get().stop(); devices.removeChangeListener(this); devices.removeMidiInputDeviceCallback({}, this); devices.removeAudioCallback(this); doc.removeChangeListener(this);
+        stopTimer();
+#if !JUCE_ANDROID
+        us::ShareServer::get().stop();
+#endif
+        us::HostSet::get().stop(); devices.removeChangeListener(this); devices.removeMidiInputDeviceCallback({}, this); devices.removeAudioCallback(this); doc.removeChangeListener(this);
         knobHooks() = nullptr; toastSink() = nullptr; SongView::renderArmed() = nullptr; decks.clear(); juce::LookAndFeel::setDefaultLookAndFeel(nullptr); setLookAndFeel(nullptr); }
 
     void open(const juce::File& f) {

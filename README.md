@@ -65,8 +65,9 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   range for splits, transpose, velocity curve) on any instrument.
 - **Plug-ins**: VST2 and VST3 on Windows and Linux, Audio Units, VST3 and VST2 on macOS (see Known limits), from the
   standard folders and any you add in Settings › Plug-ins. Each runs in a separate host process, so a crashing plug-in
-  cannot take a song down. On Android, Settings › Plug-in server uses a computer's plug-ins over Wi-Fi (the sharing side
-  was part of the retired web edition and is not in the native app yet).
+  cannot take a song down. Settings › Plug-ins › “Share this computer's plug-ins” (Windows, Linux, macOS) lets the
+  Android app, or the app on another computer, use this computer's plug-ins over Wi-Fi with a 6-digit pairing code;
+  the other side enters the address and code under “Use plug-ins from another computer”.
 - **Sound Design**: build one-shot sounds and send them to the rack. **Audio Lab**: key, tempo, audio to notes.
   **Library**: the 808 and Studio kits, stock sounds, your imports.
 - **Recording and MIDI**: audio and MIDI recording lined up with what you heard (the device's delay is taken off), loop record, blend or replace recorded notes, input monitoring,
@@ -85,8 +86,8 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   Rosetta; that path is untested.
 - **Windows**: no CLAP plug-ins yet; no ASIO driver (Windows Audio in Exclusive or Low Latency mode is used for low
   delay). A self-built copy needs `libmp3lame.dll` next to the app for MP3 export (the release includes it).
-- **Android**: no desktop plug-ins (the platform cannot load them; Settings › Plug-in server uses a computer's over
-  Wi-Fi) and no MP3 export yet.
+- **Android**: no desktop plug-ins (the platform cannot load them; Settings › Plug-ins › “Use plug-ins from another
+  computer” borrows a computer's over Wi-Fi when that computer shares them) and no MP3 export yet.
 - **Linux**: Windows VST plug-ins run through Wine.
 - Plug-in latency and the pitch correction's latency are not compensated yet, so such a track sits slightly late.
 - Audio to MIDI is reliable for one note at a time (voice, bass, lead); chord mode is best-effort.
