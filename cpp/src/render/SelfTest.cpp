@@ -713,6 +713,14 @@ int main(int argc, char** argv) {
             check(oct > 0.15 && orig < oct * 0.2 && pfin && lvl(po) > -60 && bfin && lvl(bo) > -70, "spectral shaper moves 500 Hz up an octave (" + std::to_string(oct) + " at 1 kHz, " + std::to_string(orig) + " left at 500 Hz); pitch delay trio repeats a burst ("
                   + std::to_string(lvl(po)) + " dB later on); spectral bands too (" + std::to_string(lvl(bo)) + " dB)");
         }
+        // experimental round 4: shifter echo moves the repeats 50 Hz up on the left and down on the right; band grains play
+        {
+            auto se = ui::newFx("shiftecho"); se.p.set("fb", 0.0); se.p.set("time", 100.0); se.p.set("mix", 1.0); se.p.set("tone", 18000.0); se.p.set("low", 20.0);
+            auto seo = runSt(se, sine(500, 0.4), sine(500, 0.4)); const double upL = tone(seo.first, 550), dnR = tone(seo.second, 450), stayL = tone(seo.first, 500);
+            auto bg = ui::newFx("bandgrains"); bg.p.set("mix", 1.0); bg.p.set("bands", 6.0); auto bgo = runSt(bg, sine(300, 0.3), sine(3000, 0.3)); bool bfin = true; for (float v : bgo.first) bfin &= std::isfinite(v);
+            check(upL > 0.25 && dnR > 0.25 && stayL < 0.03 && bfin && lvl(bgo.first) > -40, "shifter echo: 500 Hz repeats at 550 Hz left (" + std::to_string(upL) + ") and 450 Hz right (" + std::to_string(dnR)
+                  + "); band grains play six bands (" + std::to_string(lvl(bgo.first)) + " dB)");
+        }
         // speed: every built-in effect, on 2 s of a stereo mix in 512-sample blocks, runs at least 20 times faster than real time
         {
             std::vector<float> mL((size_t)(2 * N)), mR((size_t)(2 * N)); for (int i = 0; i < 2 * N; i++) { mL[(size_t)i] = (float)(0.3 * std::sin(i * 0.0571) + 0.2 * std::sin(i * 0.31)); mR[(size_t)i] = (float)(0.3 * std::sin(i * 0.0573) + 0.15 * std::sin(i * 0.47)); }

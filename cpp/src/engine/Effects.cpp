@@ -2094,7 +2094,97 @@ public:
     }
 };
 
+// Shifter echo: a delay with a frequency shifter inside its feedback loop. A frequency shifter moves every partial by
+// the same number of Hz (100, 200, 300 Hz shifted by 50 become 150, 250, 350: no longer harmonic), so each repeat comes
+// back further moved, from metallic bells to spiralling barber-pole echoes. The shifter gives both directions at once:
+// up on the left and down on the right, or both up, or both down; a tone filter in the loop darkens the repeats.
+class ShifterEcho : public Effect {
+    DelayLine dl, dr; HilbertPair hl, hr; double time = 0.3, fb = 0.6, shift = 50, lpK = 0.5, hpS[2] = {}, lpS[2] = {}, hpK = 0.01; int dir = 0; bool sync = false; double syncBeats = 0.75; WetDry m;
+    static double beatsOf(const std::string& s) { const std::pair<const char*, double> t[] = { { "1/16", 0.25 }, { "1/8", 0.5 }, { "1/8 dotted", 0.75 }, { "1/4", 1 }, { "1/4 dotted", 1.5 }, { "1/2", 2 }, { "1/8 triplet", 1.0 / 3 } }; for (auto& [k, v] : t) if (s == k) return v; return 0.75; }
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); dl.init((size_t)(s * 2.6)); dr.init((size_t)(s * 2.6)); }
+    void set(const FxSlot& f) override {
+        const auto sy = f.str("sync", "off"); sync = sy != "off"; syncBeats = beatsOf(sy); time = f.num("time", 300) / 1000; fb = f.num("fb", 0.6); shift = f.num("shift", 50);
+        const auto d = f.str("dir", "up left, down right"); dir = d == "both up" ? 1 : d == "both down" ? 2 : 0;
+        lpK = 1 - std::exp(-2 * PI * std::min(f.num("tone", 7000), sr * 0.45) / sr); hpK = 1 - std::exp(-2 * PI * f.num("low", 80) / sr); m.mix(f.num("mix", 0.4));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        const double T = sync ? syncBeats * 60 / std::max(20.0, bpm) : time; const double ds = std::max(1.0, std::min(T * sr, sr * 2.5));
+        const double sL = dir == 2 ? -shift : shift, sR = dir == 1 ? shift : -shift;
+        for (int i = 0; i < n; i++) {
+            double o[2] = { dl.read(ds), dr.read(ds) }; const double in[2] = { L[i], R[i] };
+            double y[2];
+            for (int c = 0; c < 2; c++) {
+                double v = (c ? hr : hl).shift(o[c], c ? sR : sL, sr);
+                lpS[c] += (v - lpS[c]) * lpK; v = lpS[c]; hpS[c] += (v - hpS[c]) * hpK; v -= hpS[c];
+                y[c] = v;
+            }
+            dl.push((float)(in[0] + std::tanh(y[0] * fb * 1.05) / 1.05)); dr.push((float)(in[1] + std::tanh(y[1] * fb * 1.05) / 1.05));
+            L[i] = (float)(in[0] * m.dry + y[0] * m.wet); R[i] = (float)(in[1] * m.dry + y[1] * m.wet);
+        }
+    }
+};
+
+// Band grains: the input split into two to six frequency bands, each feeding its own granular cloud. Every band's grains
+// can sit at their own pitch (Pitch spread fans them out from the lowest band to the highest), play backwards now and
+// then, and either drift freely or fire on a beat grid for rhythmic chopping; Tilt makes the low or the high clouds louder.
+class BandGrains : public Effect {
+    static constexpr int MAXB = 6, POOL = 12;
+    struct LR4 { Biquad2 a, b; void set(double sr, double f, FilterType t) { a.setType(t); b.setType(t); a.set(sr, f, -3.0103, 0); b.set(sr, f, -3.0103, 0); } void tick(float& l, float& r) { a.tick(l, r); b.tick(l, r); } };
+    struct Grain { bool on = false; double pos = 0, rate = 1; int len = 0, k = 0; double pan = 0; };
+    struct Band { std::vector<float> l, r; Grain g[POOL]; double next = 0, pitch = 0, gain = 1; };
+    LR4 lp[MAXB - 1], hp[MAXB - 1]; Band bd[MAXB]; size_t w = 0, cap = 0; int nb = 4; Rng rng{ 0x4B47 };
+    double size = 0.08, density = 15, pitch = 0, pspread = 0, jitter = 0.4, reverse = 0.1, spread = 0.7, reach = 0.5; double grid = 0; WetDry m;
+    void spawn(Band& b, int bi) {
+        for (auto& q : b.g) if (!q.on) {
+            const int len = std::max(32, (int)(size * sr * (1 + 0.4 * jitter * rng.bi()))); double r = std::pow(2.0, (b.pitch + jitter * 0.3 * rng.bi()) / 12); if (rng.next() < reverse) r = -r;
+            const double back = (0.02 + reach * rng.next()) * sr + len * std::abs(r) + 8; if (back >= cap - 8) return;
+            q.on = true; q.len = len; q.k = 0; q.rate = r; q.pos = (double)w + cap - back + (r < 0 ? len * std::abs(r) : 0); q.pan = spread * rng.bi() * (0.3 + 0.7 * bi / std::max(1, nb - 1)); return;
+        }
+    }
+public:
+    void prepare(double s, int b) override { Effect::prepare(s, b); cap = (size_t)(s * 2.5); for (auto& x : bd) { x.l.assign(cap, 0.f); x.r.assign(cap, 0.f); for (auto& q : x.g) q.on = false; } w = 0; }
+    void set(const FxSlot& f) override {
+        nb = juce::jlimit(2, MAXB, (int)std::lround(f.num("bands", 4))); const double lo = f.num("lo", 150), hi = std::max(lo * 1.5, f.num("hi", 6000));
+        for (int k = 0; k < nb - 1; k++) { const double fr = std::min(sr * 0.45, lo * std::pow(hi / lo, nb > 2 ? (double)k / (nb - 2) : 0.0)); lp[k].set(sr, fr, FilterType::Lowpass); hp[k].set(sr, fr, FilterType::Highpass); }
+        size = f.num("size", 80) / 1000; density = f.num("density", 15); pitch = f.num("pitch", 0); pspread = f.num("pspread", 0); jitter = f.num("jitter", 0.4); reverse = f.num("reverse", 0.1);
+        spread = f.num("spread", 0.7); reach = f.num("reach", 0.5); const double tilt = f.num("tilt", 0);
+        const auto g = f.str("sync", "free"); grid = g == "1/16" ? 0.25 : g == "1/8" ? 0.5 : g == "1/32" ? 0.125 : g == "1/4" ? 1 : 0;
+        for (int k = 0; k < nb; k++) { const double x = nb > 1 ? (double)k / (nb - 1) : 0; bd[k].pitch = pitch + pspread * (x - 0.5) * 2; bd[k].gain = dbToGain(tilt * (x - 0.5)); }
+        m.mix(f.num("mix", 0.6));
+    }
+    void process(float* L, float* R, int n) override {
+        juce::ScopedNoDenormals nd;
+        const double step = grid > 0 ? grid * 60 / std::max(20.0, bpm) : 0;
+        for (int i = 0; i < n; i++) {
+            float rl = L[i], rr = R[i];
+            for (int k = 0; k < nb; k++) {
+                float al = rl, ar = rr; if (k < nb - 1) { lp[k].tick(al, ar); hp[k].tick(rl, rr); }
+                bd[k].l[w] = al; bd[k].r[w] = ar;
+            }
+            double yl = 0, yr = 0;
+            for (int k = 0; k < nb; k++) {
+                auto& b = bd[k]; b.next -= 1 / sr;
+                if (b.next <= 0) { spawn(b, k); b.next += step > 0 ? step : 1 / std::max(0.5, density) * (1 + jitter * 0.5 * rng.bi()); }
+                for (auto& q : b.g) if (q.on) {
+                    double p = q.pos; while (p >= cap) p -= cap; while (p < 0) p += cap; const size_t a = (size_t)p, c = (a + 1) % cap; const double fr = p - a;
+                    const double wv = std::sin(PI * q.k / q.len), wnd = wv * wv * b.gain;
+                    const double sl = (b.l[a] * (1 - fr) + b.l[c] * fr) * wnd, s2 = (b.r[a] * (1 - fr) + b.r[c] * fr) * wnd;
+                    const double pa = (q.pan + 1) * 0.25 * PI; yl += sl * std::cos(pa) * 1.41; yr += s2 * std::sin(pa) * 1.41;
+                    q.pos += q.rate; if (++q.k >= q.len) q.on = false;
+                }
+            }
+            w = (w + 1) % cap;
+            const double norm = 1 / std::sqrt(1 + (step > 0 ? size / step : density * size) * 0.5);
+            L[i] = (float)(L[i] * m.dry + yl * norm * m.wet); R[i] = (float)(R[i] * m.dry + yr * norm * m.wet);
+        }
+    }
+};
+
 std::unique_ptr<Effect> makeEffect(const std::string& t) {
+    if (t == "shiftecho") return std::make_unique<ShifterEcho>();
+    if (t == "bandgrains") return std::make_unique<BandGrains>();
     if (t == "specshape") return std::make_unique<SpectralShaper>();
     if (t == "pdelay3") return std::make_unique<PitchDelayTrio>();
     if (t == "specbands") return std::make_unique<SpectralBands>();
