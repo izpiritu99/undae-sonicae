@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 # macOS: runs on 11 (Big Sur) and later; cpp/build-mac.sh builds one universal app (Apple Silicon + Intel).
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the app runs on")
-project(UndaeSonicae VERSION 0.5.1 LANGUAGES C CXX)
+project(UndaeSonicae VERSION 0.5.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -64,7 +64,7 @@ target_sources(UndaeSonicae PRIVATE src/app/AppMain.cpp src/app/Doc.cpp)
 target_include_directories(UndaeSonicae PRIVATE src/app)
 target_link_libraries(UndaeSonicae PRIVATE us_engine juce::juce_gui_extra juce::juce_audio_utils juce::juce_audio_devices juce::juce_javascript
   juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
-target_compile_definitions(UndaeSonicae PRIVATE JUCE_APPLICATION_NAME_STRING="Undae Sonicae" JUCE_APPLICATION_VERSION_STRING="0.5.1")
+target_compile_definitions(UndaeSonicae PRIVATE JUCE_APPLICATION_NAME_STRING="Undae Sonicae" JUCE_APPLICATION_VERSION_STRING="0.5.2")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(UndaeSonicae PRIVATE JUCE_JACK=1 JUCE_ALSA=1)
 endif()

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <JUCERPROJECT id="UsNat1" name="UndaeSonicae" projectType="guiapp" useAppConfig="0"
-              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="0.5.1"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="0.5.2"
               companyName="Undae Sonicae" bundleIdentifier="app.undaesonicae.studio"
-              cppLanguageStandard="20" displaySplashScreen="0" defines="JUCE_APPLICATION_NAME_STRING=&quot;Undae Sonicae&quot;&#10;JUCE_APPLICATION_VERSION_STRING=&quot;0.5.1&quot;">
+              cppLanguageStandard="20" displaySplashScreen="0" defines="JUCE_APPLICATION_NAME_STRING=&quot;Undae Sonicae&quot;&#10;JUCE_APPLICATION_VERSION_STRING=&quot;0.5.2&quot;">
   <MAINGROUP id="Main01" name="UndaeSonicae">
     <GROUP id="Src001" name="src">
       <FILE id="Touch1" name="Touch.h" compile="0" resource="0" file="src/app/Touch.h"/>

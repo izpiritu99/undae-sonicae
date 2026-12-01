@@ -1,7 +1,7 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
-## Since 0.5.1 (for the next release)
+## What's new in 0.5.2
 
 - **Plug-in folders**: Settings › Plug-ins › Add plug-in folder… as many times as you like, on any drive; each is
   searched (with its sub-folders) on every scan, and ✕ forgets one.
