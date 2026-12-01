@@ -786,6 +786,11 @@ int main(int argc, char** argv) {
             for (int k = 0; k < 3; k++) { auto ck = c; ck.inst.p.set("modeA", juce::String(M[k])); ck.inst.p.set("lvlB", 0.0); ck.inst.p.set("lvlC", 0.0); auto o = render(ck, 57, 0.5); fin &= finite(o.first); lv[k] = rmsDb(o.first, 0.1, 0.4); }
             check(fin && lv[0] > -45 && lv[1] > -45 && lv[2] > -45, "Image synth: wavetable " + std::to_string(lv[0]) + " dB, spectrum " + std::to_string(lv[1]) + " dB, raw " + std::to_string(lv[2]) + " dB");
         }
+        {   // Goo drums: a hit sounds and ends by itself; listening at another corner gives a different blend
+            auto c = engCh("goo"); auto a = render(c, 60, 0.1); auto c2 = c; c2.inst.p.set("listenx", 0.75); c2.inst.p.set("listeny", 0.75); auto b = render(c2, 60, 0.1);
+            double diff = 0; for (int i = 0; i < N; i++) diff += std::abs(a.first[(size_t)i] - b.first[(size_t)i]);
+            check(finite(a.first) && finite(b.first) && rmsDb(a.first, 0.0, 0.2) > -40 && rmsDb(b.first, 0.0, 0.2) > -45 && diff > 50, "Goo drums: a hit at the top-left corner " + std::to_string(rmsDb(a.first, 0.0, 0.2)) + " dB, at the bottom-right " + std::to_string(rmsDb(b.first, 0.0, 0.2)) + " dB, different blends");
+        }
         // INSTRUMENT CHECKS
     }
     std::cout << (fails ? "FAILED: " + std::to_string(fails) : std::string("all passed")) << "\n";

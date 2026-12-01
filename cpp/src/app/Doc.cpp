@@ -204,6 +204,12 @@ const std::vector<FxSpec>& instSpecs() {
             { "#", "Wave C", 0, 0, 0, false, {} }, { "waveC", "Wave", 0, 0, 0, false, { "sine", "saw", "square", "noise" } }, { "pitchC", "Pitch", -24, 24, -12, false, {} }, { "lvlC", "Level", 0, 1, 0.2, false, {} }, { "fm", "FM into A and B", 0, 1, 0, false, {} },
             { "#", "Mangle", 0, 0, 0, false, {} }, { "ring", "A x B ring", 0, 1, 0, false, {} }, { "drive", "Drive", 0, 1, 0.3, false, {} }, { "crush", "Crush", 0, 1, 0, false, {} },
             { "cut", "Cutoff", 100, 18000, 9000, true, {} }, { "res", "Resonance", 0, 1, 0.2, false, {} }, { "fenv", "Envelope", -1, 1, 0.2, false, {} } } }),
+        { "goo", "Goo drums", { { "#", "Sounds in the corners", 0, 0, 0, false, {} }, { "s1", "Top left", 0, 0, 0, false, { "@samples" } }, { "s2", "Top right", 0, 0, 0, false, { "@samples" } },
+            { "s3", "Bottom left", 0, 0, 0, false, { "@samples" } }, { "s4", "Bottom right", 0, 0, 0, false, { "@samples" } },
+            { "#", "The fluid", 0, 0, 0, false, {} }, { "swirl", "Swirl", 0, 1, 0.6, false, {} }, { "visc", "Viscosity", 0, 1, 0.3, false, {} }, { "stirx", "Stir X", 0, 1, 0.5, false, {} }, { "stiry", "Stir Y", 0, 1, 0.5, false, {} },
+            { "listenx", "Listen X", 0, 1, 0.25, false, {} }, { "listeny", "Listen Y", 0, 1, 0.25, false, {} }, { "drift", "Drift", 0, 1, 0.2, false, {} }, { "keep", "Keep stirring", 0, 0, 0, false, { "off", "on" } },
+            { "#", "Goo", 0, 0, 0, false, {} }, { "wobble", "Wobble", 0, 1, 0.2, false, {} }, { "goo", "Goo filter", 0, 1, 0.5, false, {} }, { "tone", "Tone", 300, 18000, 6000, true, {} },
+            { "vel", "Velocity", 0, 2, 0.6, false, {} }, { "gain", "Level", 0, 1.5, 0.9, false, {} } } },
     };
     return v;
 }
@@ -220,6 +226,7 @@ const FxSpec* instSpec(const std::string& t) { for (auto& s : instSpecs()) if (t
 us::FxSlot newInst(const std::string& type) {
     us::FxSlot f; f.id = us::newId(); f.type = type; f.on = true;
     if (auto* s = instSpec(type)) for (auto& q : s->params) { if (q.k[0] == '#') continue; if (q.opts.empty()) f.p.set(q.k, q.def); else f.p.set(q.k, juce::String(q.opts[0][0] == '@' ? "" : q.opts[0])); }
+    if (type == "goo") { const char* def[4] = { "808:kick", "808:snare", "808:clap", "808:hat" }; for (int k = 0; k < 4; k++) f.p.set(juce::Identifier("s" + juce::String(k + 1)), juce::String(def[k])); }
     if (type == "image") { f.p.set("imgA", juce::String(defaultImage(0))); f.p.set("imgB", juce::String(defaultImage(1))); }
     return f;
 }

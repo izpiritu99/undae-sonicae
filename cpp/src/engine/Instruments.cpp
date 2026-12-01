@@ -488,6 +488,103 @@ void prepareEngineData(const Project& p, const SampleBank& bank) {
 }
 
 namespace {
+// --- goo: Goo drums --------------------------------------------------------------------------------------------------------
+// Up to four drum sounds sit in the corners of a small square of fluid (a 20 x 20 grid, stable-fluids simulation), each as
+// a cloud of dye. A hit stirs the fluid at the Stir point (a swirl, as hard as the hit); the dyes flow, fold and blend, and
+// what you hear is the mix of dyes passing the Listen point, changing through the hit, so one hit can start as a kick and
+// smear into a snare. Thick fluid (Viscosity) moves lazily, thin fluid splashes; the flow's speed at the listening point
+// can bend the pitch (Wobble) and open a filter (Goo). With Keep stirring, the fluid is not reset between hits.
+struct Fluid {
+    static constexpr int N = 20, S = (N + 2) * (N + 2);
+    float u[S] = {}, v[S] = {}, u0[S] = {}, v0[S] = {}, d[4][S] = {}, d0[S] = {}, p[S] = {}, dv[S] = {}; bool init = false;
+    static int IX(int i, int j) { return i + (N + 2) * j; }
+    void reset() {
+        std::fill(std::begin(u), std::end(u), 0.f); std::fill(std::begin(v), std::end(v), 0.f);
+        for (int k = 0; k < 4; k++) for (int j = 1; j <= N; j++) for (int i = 1; i <= N; i++) {
+            const double cx = (k & 1) ? 0.78 : 0.22, cy = (k & 2) ? 0.78 : 0.22, x = (i - 0.5) / N, y = (j - 0.5) / N;
+            d[k][IX(i, j)] = (float)std::max(0.0, 1 - std::hypot(x - cx, y - cy) / 0.3); }
+        init = true;
+    }
+    static void bnd(int b, float* x) {
+        for (int i = 1; i <= N; i++) { x[IX(0, i)] = b == 1 ? -x[IX(1, i)] : x[IX(1, i)]; x[IX(N + 1, i)] = b == 1 ? -x[IX(N, i)] : x[IX(N, i)]; x[IX(i, 0)] = b == 2 ? -x[IX(i, 1)] : x[IX(i, 1)]; x[IX(i, N + 1)] = b == 2 ? -x[IX(i, N)] : x[IX(i, N)]; }
+        x[IX(0, 0)] = 0.5f * (x[IX(1, 0)] + x[IX(0, 1)]); x[IX(0, N + 1)] = 0.5f * (x[IX(1, N + 1)] + x[IX(0, N)]); x[IX(N + 1, 0)] = 0.5f * (x[IX(N, 0)] + x[IX(N + 1, 1)]); x[IX(N + 1, N + 1)] = 0.5f * (x[IX(N, N + 1)] + x[IX(N + 1, N)]);
+    }
+    static void advect(int b, float* dst, const float* src, const float* uu, const float* vv, float dt) {
+        const float dt0 = dt * N;
+        for (int j = 1; j <= N; j++) for (int i = 1; i <= N; i++) {
+            float x = i - dt0 * uu[IX(i, j)], y = j - dt0 * vv[IX(i, j)]; x = juce::jlimit(0.5f, N + 0.5f, x); y = juce::jlimit(0.5f, N + 0.5f, y);
+            const int i0 = (int)x, j0 = (int)y; const float s1 = x - i0, s0 = 1 - s1, t1 = y - j0, t0 = 1 - t1;
+            dst[IX(i, j)] = s0 * (t0 * src[IX(i0, j0)] + t1 * src[IX(i0, j0 + 1)]) + s1 * (t0 * src[IX(i0 + 1, j0)] + t1 * src[IX(i0 + 1, j0 + 1)]);
+        }
+        bnd(b, dst);
+    }
+    void project() {
+        const float h = 1.f / N;
+        for (int j = 1; j <= N; j++) for (int i = 1; i <= N; i++) { dv[IX(i, j)] = -0.5f * h * (u[IX(i + 1, j)] - u[IX(i - 1, j)] + v[IX(i, j + 1)] - v[IX(i, j - 1)]); p[IX(i, j)] = 0; }
+        bnd(0, dv); bnd(0, p);
+        for (int it = 0; it < 10; it++) { for (int j = 1; j <= N; j++) for (int i = 1; i <= N; i++) p[IX(i, j)] = (dv[IX(i, j)] + p[IX(i - 1, j)] + p[IX(i + 1, j)] + p[IX(i, j - 1)] + p[IX(i, j + 1)]) / 4; bnd(0, p); }
+        for (int j = 1; j <= N; j++) for (int i = 1; i <= N; i++) { u[IX(i, j)] -= 0.5f * (p[IX(i + 1, j)] - p[IX(i - 1, j)]) / h; v[IX(i, j)] -= 0.5f * (p[IX(i, j + 1)] - p[IX(i, j - 1)]) / h; }
+        bnd(1, u); bnd(2, v);
+    }
+    void stir(double sx, double sy, double strength) {   // a swirl around (sx, sy), 0..1
+        for (int j = 1; j <= N; j++) for (int i = 1; i <= N; i++) {
+            const double x = (i - 0.5) / N - sx, y = (j - 0.5) / N - sy, r = std::hypot(x, y) + 1e-3, fall = std::exp(-r * r / 0.03);
+            u[IX(i, j)] += (float)(-y / r * fall * strength); v[IX(i, j)] += (float)(x / r * fall * strength); }
+    }
+    void step(float dt, float visc) {
+        const float keep = std::exp(-dt * (0.3f + visc * 12));
+        for (int k = 0; k < S; k++) { u[k] *= keep; v[k] *= keep; }
+        std::copy(std::begin(u), std::end(u), u0); std::copy(std::begin(v), std::end(v), v0);
+        advect(1, u, u0, u0, v0, dt); advect(2, v, v0, u0, v0, dt); project();
+        for (int c = 0; c < 4; c++) { std::copy(std::begin(d[c]), std::end(d[c]), d0); advect(0, d[c], d0, u, v, dt); }
+    }
+    float at(const float* f, double x, double y) const {   // bilinear, x and y 0..1
+        const double gx = juce::jlimit(0.5, N + 0.5, x * N + 0.5), gy = juce::jlimit(0.5, N + 0.5, y * N + 0.5); const int i = (int)gx, j = (int)gy; const double a = gx - i, b = gy - j;
+        return (float)((1 - a) * ((1 - b) * f[IX(i, j)] + b * f[IX(i, j + 1)]) + a * ((1 - b) * f[IX(i + 1, j)] + b * f[IX(i + 1, j + 1)]));
+    }
+};
+std::map<std::string, Fluid>& keptFluids() { static std::map<std::string, Fluid> m; return m; }   // audio thread only
+
+class GooVoice : public EngineVoice {
+    SampleRef smp[4]; double pos[4] = {}, w[4] = {}, wT[4] = {}; Fluid own_; Fluid* fl = &own_;
+    double swirl = 0.6, visc = 0.3, sx = 0.5, sy = 0.5, lx = 0.25, ly = 0.25, drift = 0.2, wobble = 0.2, goo = 0.5, tone = 6000, speedNow = 0, rate = 1; int sinceStep = 0, stepN = 128; double drPh = 0; Svf lpL, lpR;
+    bool done = false;
+public:
+    GooVoice(const Channel& C, const SampleBank* bank, int n, double vel, double t, double dur, const NoteOpts& o, double sr) : EngineVoice(C.inst, n, vel, t, dur, o) {
+        own = true; const auto& p = C.inst; const char* def[4] = { "808:kick", "808:snare", "808:clap", "808:hat" };
+        for (int k = 0; k < 4; k++) { const auto id = p.str(("s" + std::to_string(k + 1)).c_str(), def[k]); if (bank && !id.empty()) smp[k] = bank->get(id); }
+        swirl = p.num("swirl", 0.6); visc = p.num("visc", 0.3); sx = p.num("stirx", 0.5); sy = p.num("stiry", 0.5); lx = p.num("listenx", 0.25); ly = p.num("listeny", 0.25);
+        drift = p.num("drift", 0.2); wobble = p.num("wobble", 0.2); goo = p.num("goo", 0.5); tone = p.num("tone", 6000); rate = std::pow(2.0, (n - 60) / 12.0); stepN = std::max(32, (int)(sr / 375));
+        if (p.str("keep", "off") == "on") { fl = &keptFluids()[C.id]; }
+        if (!fl->init) fl->reset(); else if (fl == &own_) fl->reset();
+        fl->stir(sx, sy, (2 + swirl * 10) * vel);
+        drPh = globalRng().next(); blend(sr); for (int k = 0; k < 4; k++) w[k] = wT[k];   // the blend from the first sample on
+    }
+protected:
+    void blend(double sr) {   // the dyes at the listening point (which drifts in a slow circle) set the mix
+        drPh += drift * stepN / sr * 0.7; const double px = juce::jlimit(0.02, 0.98, lx + drift * 0.2 * std::cos(2 * PI * drPh)), py = juce::jlimit(0.02, 0.98, ly + drift * 0.2 * std::sin(2 * PI * drPh));
+        double sum = 0; for (int k = 0; k < 4; k++) { wT[k] = smp[k] ? std::max(0.f, fl->at(fl->d[k], px, py)) : 0; sum += wT[k]; }
+        const double norm = 1 / std::max(0.35, sum); for (double& x : wT) x *= norm;
+        const double uu = fl->at(fl->u, px, py), vv = fl->at(fl->v, px, py); speedNow = std::hypot(uu, vv);
+    }
+    bool finished() const override { return done; }
+    void noteOff() override {}   // drums ring out
+    void tick(double, double, double age, double sr, double& l, double& r) override {
+        if (++sinceStep >= stepN) {   // the fluid moves a step, and the blend follows the dyes at the listening point
+            sinceStep = 0; fl->step((float)(stepN / sr), (float)visc); blend(sr);
+        }
+        double y = 0; bool any = false; const double bendR = rate * (1 + wobble * juce::jlimit(-0.5, 0.5, speedNow * 0.15 - 0.05));
+        for (int k = 0; k < 4; k++) {
+            if (!smp[k] || smp[k]->ch.empty()) continue; w[k] += (wT[k] - w[k]) * 0.002;
+            const auto& d = smp[k]->ch[0]; const size_t i = (size_t)pos[k]; if (i + 1 >= d.size()) continue; any = true;
+            const double fr = pos[k] - i; y += (d[i] + (d[i + 1] - d[i]) * fr) * w[k]; pos[k] += bendR * smp[k]->sr / sr;
+        }
+        if (!any && age > 0.05) done = true;
+        const double fc = tone * std::exp2(goo * juce::jlimit(0.0, 4.0, speedNow * 0.8) - goo);
+        l = lpL.lowpass(y, fc, 0.25, sr); r = lpR.lowpass(y, fc * 1.07, 0.25, sr);
+    }
+};
+
 }   // namespace
 
 std::unique_ptr<Voice> makeEngineVoice(const Channel& C, const SampleBank* bank, int note, double vel, double t, double dur, const NoteOpts& o, double sr) {
@@ -497,6 +594,7 @@ std::unique_ptr<Voice> makeEngineVoice(const Channel& C, const SampleBank* bank,
     if (k == "chip") return std::make_unique<ChipVoice>(C.inst, note, vel, t, dur, o, sr);
     if (k == "partials") return std::make_unique<PartialsVoice>(C.inst, note, vel, t, dur, o);
     if (k == "image") return std::make_unique<ImageVoice>(C.inst, note, vel, t, dur, o);
+    if (k == "goo") return std::make_unique<GooVoice>(C, bank, note, vel, t, dur, o, sr);
     if (k == "fm") return std::make_unique<FmChipVoice>(C.inst, note, vel, t, dur, o, sr);
     return nullptr;
 }
