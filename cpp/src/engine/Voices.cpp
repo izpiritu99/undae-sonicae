@@ -18,7 +18,7 @@ int srcOf(const std::string& s) {
     return -1;
 }
 
-struct Osc { const WaveTable* w; double ratio, det; double ph = 0; int side = 0; double detF = 1; };   // detF: 2^(det/1200), fixed per note   // side: 0 centre, -1 left, +1 right
+struct Osc { const WaveTable* w; double ratio, det; double ph = 0; int side = 0; double detF = 1; double dr = 0; };   // dr: this oscillator's own random drift (cents), kept when the tuning changes   // detF: 2^(det/1200), fixed per note   // side: 0 centre, -1 left, +1 right
 struct Bank { std::vector<Osc> osc; bool stereo = false; };
 struct Layer { bool on = false; Bank a, b; bool morph = false; double level = 0, mo = 0, pan = 0; bool stereo = false; const WaveTable* fr[WT_FRAMES] = {}; bool wt = false; };
 enum LfoW { W_SINE, W_TRI, W_SAW, W_SAWDOWN, W_SQUARE, W_SH, W_RAND };
@@ -32,7 +32,7 @@ public:
         for (auto& m : P.mod) { if (m.src == "none" || m.dst == "none" || m.amt == 0) continue; int d = dstOf(m.dst), s = srcOf(m.src); if (d < 0 || s < 0) continue; mods.push_back({ s, d, m.amt }); usesD[d] = true; usesS[s] = true; }
         uni = std::clamp(P.uni, 1, 9);
         if (o.glideFrom >= 0 && P.glide > 0.001 && o.glideFrom != n) glide = mtof(o.glideFrom) / f;
-        auto mkOsc = [&](const std::string& wave, double ratio, double det, int side) { Osc x{ &WaveTable::get(isWaveSet(wave) ? frameName(wave, 0) : wave), ratio, det + (P.drift ? r.bi() * P.drift : 0.0) }; x.side = side; x.detF = std::exp2(x.det / 1200); return x; };
+        auto mkOsc = [&](const std::string& wave, double ratio, double det, int side) { Osc x{ &WaveTable::get(isWaveSet(wave) ? frameName(wave, 0) : wave), ratio, det + (P.drift ? r.bi() * P.drift : 0.0) }; x.dr = x.det - det; x.side = side; x.detF = std::exp2(x.det / 1200); return x; };
         auto ratioOf = [](const OscP& O) { return std::pow(2.0, O.oct + O.semi / 12.0); };
         for (int i = 0; i < 3; i++) {
             const OscP& O = P.osc[i]; Layer& L = layers[i];
@@ -49,10 +49,12 @@ public:
             L.stereo = L.a.stereo || L.pan != 0;
             if (L.stereo) stereoMix = true;
         }
-        if (layers[0].on && (P.fm > 0.001 || usesD[D_FM])) { hasFm = true; fmOsc = mkOsc(P.osc[1].wave, ratioOf(P.osc[1]), P.osc[1].fine, 0); }
-        if (P.ring > 0.001 || usesD[D_RING]) { hasRing = true; ringA = mkOsc(P.osc[0].wave, ratioOf(P.osc[0]), P.osc[0].fine, 0); ringB = mkOsc(P.osc[1].wave, ratioOf(P.osc[1]), P.osc[1].fine, 0); }
-        if (P.sub > 0.001 || usesD[D_SUB]) { hasSub = true; subOsc = mkOsc(P.subWave.empty() ? "sine" : P.subWave, std::pow(2.0, P.subOct ? P.subOct : -1), 0, 0); }
-        if (P.noise > 0.001 || usesD[D_NOISE]) { hasNoise = true; if (P.noiseTone < 0.98) { noiseLp = true; nlp.type = FilterType::Lowpass; nlp.set(sr, 80 * std::pow(250.0, P.noiseTone), 0.5, 0); } }
+        // FM, ring, sub and noise are always made (they cost nothing while off), so turning one up under a held note is heard
+        srate = sr; rk = o.rel ? std::pow(4.0, o.rel) : 1.0;
+        fmOsc = mkOsc(P.osc[1].wave, ratioOf(P.osc[1]), P.osc[1].fine, 0); hasFm = layers[0].on && (P.fm > 0.001 || usesD[D_FM]);
+        ringA = mkOsc(P.osc[0].wave, ratioOf(P.osc[0]), P.osc[0].fine, 0); ringB = mkOsc(P.osc[1].wave, ratioOf(P.osc[1]), P.osc[1].fine, 0); hasRing = P.ring > 0.001 || usesD[D_RING];
+        subOsc = mkOsc(P.subWave.empty() ? "sine" : P.subWave, std::pow(2.0, P.subOct ? P.subOct : -1), 0, 0); hasSub = P.sub > 0.001 || usesD[D_SUB];
+        hasNoise = P.noise > 0.001 || usesD[D_NOISE]; if (P.noiseTone < 0.98) { noiseLp = true; nlp.type = FilterType::Lowpass; nlp.set(sr, 80 * std::pow(250.0, P.noiseTone), 0.5, 0); }
         if (P.pm.type == "pluck" || P.pm.type == "mallet") initModel(sr);
         // filters (a "24" type is two cascaded biquads), drive before them, shaper after
         auto mkF = [&](const FilterP& X, Flt& F) {
@@ -62,8 +64,8 @@ public:
             F.cut = X.cutoff; F.q = (F.steep ? X.q * 0.55 : X.q) * std::pow(4.0, o.res); F.det = X.key * (n - 60) * 100 + o.cut * 3600; F.env = std::abs(X.env) > 0.01 ? X.env * 100 : 0;
         };
         mkF(P.f1, f1); mkF(P.f2, f2);
-        if (P.f1.drive > 0.01) { drive.curve = shapeCurve("soft", P.f1.drive); hasDrive = true; }
-        if (P.shaperType != "off" && P.shaperAmt > 0.005) { shaper.curve = shapeCurve(P.shaperType, P.shaperAmt); hasShaper = true; }
+        if (P.f1.drive > 0.01) { drive.curve = shapeCurve("soft", P.f1.drive); hasDrive = true; driveAt = P.f1.drive; }
+        if (P.shaperType != "off" && P.shaperAmt > 0.005) { shaper.curve = shapeCurve(P.shaperType, P.shaperAmt); hasShaper = true; shapeAt = P.shaperAmt; shapeType = P.shaperType; }
         // envelopes (per-note release scales every release time)
         const double rk = o.rel ? std::pow(4.0, o.rel) : 1.0;
         peak = (1 - P.vel + P.vel * vel) * P.gain * 0.5;
@@ -88,9 +90,59 @@ public:
     void slide(int to, double t, double d) override { bend.glide(o.bend + (to - note) * 100.0, t, d); }
     void setBend(double cents) override { bend.v = cents; bend.ts = -1; }
     void setWheel(double w) override { o.wheel = w; }
+    // A knob moved while the note sounds: the note follows from here on. What it was built with stays (which oscillators
+    // exist, the unison count, wavetable or morph layers); levels, tuning, waves, amounts, filters, drive, envelopes, LFOs
+    // and modulation follow, and a change of level glides over a few milliseconds instead of clicking.
+    void retune(const Channel& C) override {
+        if (!C.synth) return;
+        const double oldPeak = peak; P = *C.synth;
+        mods.clear(); bool uD[D_COUNT] = {}, uS[S_COUNT] = {};
+        for (auto& m : P.mod) { if (m.src == "none" || m.dst == "none" || m.amt == 0) continue; int d = dstOf(m.dst), s = srcOf(m.src); if (d < 0 || s < 0) continue; mods.push_back({ s, d, m.amt }); uD[d] = true; uS[s] = true; }
+        for (int k = 0; k < D_COUNT; k++) usesD[k] = uD[k]; for (int k = 0; k < S_COUNT; k++) usesS[k] = uS[k];
+        auto ratioOf = [](const OscP& O) { return std::pow(2.0, O.oct + O.semi / 12.0); };
+        auto tune = [](Osc& x, double ratio, double det) { x.ratio = ratio; x.det = det + x.dr; x.detF = std::exp2(x.det / 1200); };
+        auto wave = [](Osc& x, const std::string& w) { if (!w.empty() && !isWaveSet(w)) x.w = &WaveTable::get(w); };
+        stereoMix = false;
+        for (int i = 0; i < 3; i++) {
+            const OscP& O = P.osc[i]; Layer& L = layers[i];
+            if (L.a.osc.empty()) continue;   // not built for this note: from the next one
+            L.on = O.on; L.level = O.level / std::sqrt((double)uni); L.pan = O.pan; L.mo = O.morph;
+            for (int u = 0; u < (int)L.a.osc.size(); u++) { const double det = O.fine + (uni > 1 ? ((double)u / (uni - 1) * 2 - 1) * P.detune : 0); tune(L.a.osc[(size_t)u], ratioOf(O), det); if (!L.wt) wave(L.a.osc[(size_t)u], O.wave); }
+            for (int u = 0; u < (int)L.b.osc.size(); u++) { const double det = O.fine + (uni > 1 ? ((double)u / (uni - 1) * 2 - 1) * P.detune : 0); tune(L.b.osc[(size_t)u], ratioOf(O), det); wave(L.b.osc[(size_t)u], O.wave2.empty() ? "sine" : O.wave2); }
+            L.stereo = L.a.stereo || L.pan != 0; if (L.on && L.stereo) stereoMix = true;
+        }
+        tune(fmOsc, ratioOf(P.osc[1]), P.osc[1].fine); wave(fmOsc, P.osc[1].wave); hasFm = layers[0].on && (P.fm > 0.001 || usesD[D_FM]);
+        tune(ringA, ratioOf(P.osc[0]), P.osc[0].fine); wave(ringA, P.osc[0].wave); tune(ringB, ratioOf(P.osc[1]), P.osc[1].fine); wave(ringB, P.osc[1].wave); hasRing = P.ring > 0.001 || usesD[D_RING];
+        subOsc.ratio = std::pow(2.0, P.subOct ? P.subOct : -1); wave(subOsc, P.subWave.empty() ? "sine" : P.subWave); hasSub = P.sub > 0.001 || usesD[D_SUB];
+        hasNoise = P.noise > 0.001 || usesD[D_NOISE]; noiseLp = P.noiseTone < 0.98; if (noiseLp) { nlp.type = FilterType::Lowpass; nlp.set(srate, 80 * std::pow(250.0, P.noiseTone), 0.5, 0); }
+        auto refilter = [&](const FilterP& X, Flt& F) {
+            if (!X.on) { F.on = false; return; }
+            F.on = true; std::string ty = X.type; F.steep = ty.size() > 2 && ty.compare(ty.size() - 2, 2, "24") == 0; if (F.steep) ty = ty.substr(0, ty.size() - 2);
+            for (auto& b : F.b) { b[0].type = b[1].type = filterTypeFrom(ty); }
+            F.cut = X.cutoff; F.q = (F.steep ? X.q * 0.55 : X.q) * std::pow(4.0, o.res); F.det = X.key * (note - 60) * 100 + o.cut * 3600; F.env = std::abs(X.env) > 0.01 ? X.env * 100 : 0;
+        };
+        refilter(P.f1, f1); refilter(P.f2, f2); fltReady = false;
+        hasDrive = P.f1.drive > 0.01; if (hasDrive && P.f1.drive != driveAt) { drive.curve = shapeCurve("soft", P.f1.drive); driveAt = P.f1.drive; }
+        hasShaper = P.shaperType != "off" && P.shaperAmt > 0.005; if (hasShaper && (P.shaperAmt != shapeAt || P.shaperType != shapeType)) { shaper.curve = shapeCurve(P.shaperType, P.shaperAmt); shapeAt = P.shaperAmt; shapeType = P.shaperType; }
+        needFenv = usesS[S_FENV] || f1.env || f2.env;
+        fltMoves = f1.env || f2.env || usesD[D_CUT] || usesD[D_CUT2] || usesD[D_RES];
+        // envelopes: the new times and sustain from here; a new Level or Velocity glides (ampK)
+        peak = (1 - P.vel + P.vel * vel) * P.gain * 0.5; if (oldPeak > 0) ampK *= peak / oldPeak;
+        auto reenv = [&](Adsr& e, const EnvP& X) {
+            e.a = std::max(X.a, 0.002); e.d = std::max(X.d, 0.005); e.s = X.s; e.r = std::max(X.r * rk, 0.005);
+            if (e.dur >= 0 && e.relAt == e.dur) e.relFrom = e.shapeAt(e.dur);
+        };
+        reenv(amp, P.aenv); reenv(fenv, P.fenv); reenv(menv, P.menv); reenv(menv2, P.menv2);
+        if (killAt < 0 && amp.relAt >= 0) end = t0 + amp.endTime();
+        for (int i = 0; i < 3; i++) {
+            Lfo& L = lfo[i]; const LfoP& lp = P.lfo[i]; L.used = usesS[S_L1 + i];
+            L.wave = lp.wave == "triangle" ? W_TRI : lp.wave == "sawtooth" ? W_SAW : lp.wave == "sawdown" ? W_SAWDOWN : lp.wave == "square" ? W_SQUARE : lp.wave == "sh" ? W_SH : lp.wave == "rand" ? W_RAND : W_SINE;
+            L.rate = lp.sync ? o.bpm / 60.0 / lp.sync : lp.rate; L.fade = lp.fade;
+        }
+    }
 
     void render(float* L, float* R, float*, int n, double t, double sr) override {
-        const double dt = 1.0 / sr;
+        const double dt = 1.0 / sr; if (ampK != ampKNow) ampGlide = 1 - std::exp(-1 / (0.005 * sr));
         for (int i = 0; i < n; i++, t += dt) {
             const double tl = t - t0;
             if (tl < 0) continue;
@@ -140,7 +192,8 @@ public:
             if (f1.on && f2.on && P.froute == "parallel") { float l1 = l, r1 = r, l2 = l, r2 = r; runF(f1, l1, r1); runF(f2, l2, r2); l = (l1 + l2) * 0.7f; r = (r1 + r2) * 0.7f; }
             else { if (f1.on) runF(f1, l, r); if (f2.on) runF(f2, l, r); }
             if (hasShaper) { l = shaper.apply(l); r = shaper.apply(r); }
-            const double g = ampAt(tl) * (1 + md[D_AMP]);
+            if (ampKNow != ampK) { ampKNow += (ampK - ampKNow) * ampGlide; if (std::abs(ampK - ampKNow) < 1e-6) ampKNow = ampK; }
+            const double g = ampAt(tl) * (1 + md[D_AMP]) * ampKNow;
             l *= (float)g; r *= (float)g;
             const double pan = clampd(md[D_PAN], -1, 1);
             if (stereoMix) panStereo(l, r, pan); else { float m = l; panMono(m, pan, l, r); }
@@ -158,6 +211,7 @@ private:
     bool fltMoves = false, hasFm = false, hasRing = false, hasSub = false, hasNoise = false, noiseLp = false, hasDrive = false, hasShaper = false, needFenv = false, fltReady = false;
     Osc fmOsc{}, ringA{}, ringB{}, subOsc{}; Biquad nlp; Shaper drive, shaper; Flt f1, f2;
     Adsr amp, fenv, menv, menv2; Lfo lfo[3]; Glider bend;
+    double srate = 48000, rk = 1, ampK = 1, ampKNow = 1, ampGlide = 0.004, driveAt = -1, shapeAt = -1; std::string shapeType;   // live changes (retune)
     double killAt = -1, killFrom = 0;
     // physical model (ModelP): 1 = plucked string, 2 = struck modes
     int mtype = 0; std::vector<float> sbuf, burst; size_t sw = 0, bk = 0; double sLp = 0, sC = 0.5, mDecay = 2;
@@ -271,7 +325,7 @@ public:
         end = t0 + (smp->seconds() - off) / (rate * std::exp2(bend.v / 1200));
         if (o.cut < 0 || o.res != 0) { lp = true; for (auto& b : lpf) { b.type = FilterType::Lowpass; b.set(sr, 20000 * std::pow(2.0, std::min(0.0, o.cut) * 7), 0.707 * std::pow(4.0, o.res), 0); } }
         if (C.gate && dur >= 0) fade(t0 + dur, R / 4);
-        gate = C.gate; notePan = o.pan;
+        gate = C.gate; notePan = o.pan; zoneRoot = o.root; relK = std::pow(4.0, o.rel); sliced = C.slice && !C.slices.empty();
         if (C.slice && !C.slices.empty()) {   // beat slicer: this key plays one slice at its own speed, then a short fade
             const size_t k = (size_t)(n - (o.root >= 0 ? o.root : C.root)); const double a0 = C.slices[k], a1 = k + 1 < C.slices.size() ? C.slices[k + 1] : smp->seconds();
             rate = std::pow(2.0, C.tune / 12.0); off = C.rev ? std::max(0.0, smp->seconds() - a1) : a0; pos = off * smp->sr;
@@ -283,6 +337,13 @@ public:
     void kill(double t) override { fade(std::max(t, t0), 0.006); released = true; }
     void slide(int to, double t, double d) override { bend.glide(bendBase + (to - note) * 100.0, t, d); }
     void setBend(double cents) override { bend.v = base + cents; bend.ts = -1; }
+    // Root, Tune, Fine, Attack, Release and Hold moved while the note plays (a slice keeps its own speed but follows Tune)
+    void retune(const Channel& C) override {
+        const double nb = C.fine; bend.v += nb - base; bend.from += nb - base; bend.to += nb - base; bendBase += nb - base; base = nb;
+        const double nr = sliced ? std::pow(2.0, C.tune / 12.0) : std::pow(2.0, (note - (zoneRoot >= 0 ? zoneRoot : C.root) + C.tune) / 12.0);
+        if (nr != rate) { rate = nr; if (fadeAt < 0) end = 1e30; }   // the sample's end is found as it plays
+        A = std::max(C.att, 0.001); R = std::max(C.rel, 0.005) * relK; gate = C.gate;
+    }
     void render(float* L, float* Rr, float* M, int n, double t, double sr) override {
         const double dt = 1.0 / sr; const size_t len = smp->length(); const bool st = stereo();
         const bool two = smp->ch.size() > 1; const float* c0 = smp->ch[0].data(); const float* c1 = two ? smp->ch[1].data() : nullptr;
@@ -303,7 +364,7 @@ public:
     }
 private:
     SampleRef smp; double rate = 1, base = 0, bendBase = 0, off = 0, pos = 0, A = 0.001, R = 0.08, g = 1; bool gate = false, lp = false; Biquad lpf[2]; Glider bend;
-    double fadeAt = -1, fadeTau = 0.01, fadeFrom = 0, notePan = 0;
+    double fadeAt = -1, fadeTau = 0.01, fadeFrom = 0, notePan = 0, zoneRoot = -1, relK = 1; bool sliced = false;
     double gainAt(double t) const { const double tl = t - t0; double gain = tl < A ? g * std::max(0.0, tl) / A : g; if (fadeAt >= 0 && t >= fadeAt) gain = fadeFrom * std::exp(-(t - fadeAt) / fadeTau); return gain; }
     void fade(double tr, double tau) {
         if (tr >= end) return;
@@ -321,7 +382,13 @@ public:
     GrainVoice(SampleRef s, const Channel& C, int n, double vel, double t, double dur, const NoteOpts& o, double sr_) : smp(s), G(C.gran), sr(sr_) {
         note = n; t0 = t; rate = std::pow(2.0, (n - (o.root >= 0 ? o.root : C.root) + C.tune + C.fine / 100) / 12.0) * smp->sr / sr; bendC = o.bend;
         A = std::max(C.att, 0.003); R = std::max(C.rel, 0.02) * std::pow(4.0, o.rel); g = std::pow(vel, 1.5) * o.zoneGain / std::sqrt(std::max(1.0, G.density * G.size * 0.6));
-        relAt = dur >= 0 ? t0 + dur : -1; end = relAt >= 0 ? relAt + R * 5 : 1e30; notePan = o.pan;
+        relAt = dur >= 0 ? t0 + dur : -1; end = relAt >= 0 ? relAt + R * 5 : 1e30; notePan = o.pan; vel0 = vel; zoneRoot = o.root; zoneGain = o.zoneGain; relK = std::pow(4.0, o.rel);
+    }
+    // the grain settings, pitch and envelope moved while the note plays: the next grains use them
+    void retune(const Channel& C) override {
+        G = C.gran; rate = std::pow(2.0, (note - (zoneRoot >= 0 ? zoneRoot : C.root) + C.tune + C.fine / 100) / 12.0) * smp->sr / sr;
+        A = std::max(C.att, 0.003); if (!released || relAt < 0 || R > 0.005) R = std::max(C.rel, 0.02) * relK; g = std::pow(vel0, 1.5) * zoneGain / std::sqrt(std::max(1.0, G.density * G.size * 0.6));
+        if (relAt >= 0) end = relAt + R * 5;
     }
     bool stereo() const override { return true; }
     void release(double t) override { if (relAt < 0 || t < relAt) { relAt = t; end = t + R * 5; } released = true; }
@@ -361,7 +428,7 @@ public:
 private:
     struct Grain { double pos = 0, inc = 1, age = 0, len = 1, gl = 0.7, gr = 0.7; };
     static constexpr int MAXG = 96;
-    SampleRef smp; GranP G; double sr, rate = 1, bendC = 0, A = 0.003, R = 0.1, g = 1, relAt = -1, nextGrain = 0, notePan = 0; Grain grains[MAXG]; int active = 0;
+    SampleRef smp; GranP G; double sr, rate = 1, bendC = 0, A = 0.003, R = 0.1, g = 1, relAt = -1, nextGrain = 0, notePan = 0; Grain grains[MAXG]; int active = 0; double vel0 = 0.8, zoneRoot = -1, zoneGain = 1, relK = 1;
 };
 }   // namespace
 

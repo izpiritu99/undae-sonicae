@@ -33,6 +33,7 @@ public:
     virtual void slide(int to, double t, double d) = 0;
     virtual void setBend(double cents) {}   // pitch wheel (absolute offset in cents, master pitch included)
     virtual void setWheel(double w) {}      // mod wheel 0..1
+    virtual void retune(const Channel& c) { (void)c; }   // the channel's settings changed while this note sounds (live knob moves)
 };
 
 // A pitch offset in cents that can glide (slide notes) from one value to another.

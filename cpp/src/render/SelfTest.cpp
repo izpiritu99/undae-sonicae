@@ -843,6 +843,23 @@ int main(int argc, char** argv) {
             check(loud.empty() && slow.empty(), "built-in instruments play at the regular synth's level, chords under 0 dBFS, 16 voices well inside real time (slowest "
                   + std::to_string((int)slowest) + " voices)" + (loud.empty() ? "" : "; off level: " + loud) + (slow.empty() ? "" : "; too slow: " + slow));
         }
+        {   // live edits: a held note follows a setting moved halfway through it (Graph::sync calls retune on sounding voices)
+            auto held = [&](us::Voice& v, const us::Channel& after) {
+                std::vector<float> L((size_t)N, 0.f), R((size_t)N, 0.f), M((size_t)N, 0.f);
+                for (int off = 0; off < N; off += 512) { if (off == 24064) v.retune(after); v.render(L.data() + off, R.data() + off, M.data() + off, std::min(512, N - off), off / sr, sr); }
+                for (int i = 0; i < N; i++) L[(size_t)i] += M[(size_t)i]; return L; };
+            us::NoteOpts o;
+            us::Channel cs; cs.type = "synth"; cs.synth = ui::defSynth(); auto& S = *cs.synth; S.osc[1].on = S.osc[2].on = false; S.osc[0].wave = "sine"; S.f1.on = S.f2.on = false; S.mod.clear(); S.uni = 1; S.aenv.s = 1;
+            auto cs2 = cs; cs2.synth->osc[0].oct += 1; auto vs = us::makeSynthVoice(*cs.synth, 69, 0.9, 0, -1, o, sr); auto ys = held(*vs, cs2);
+            const double before = toneAt(ys, 440, 0.2, 0.45), after = toneAt(ys, 880, 0.6, 0.95), stay = toneAt(ys, 440, 0.6, 0.95);
+            auto cc = engCh("chaos"); auto cc2 = cc; cc2.inst.p.set("gain", 0.07); auto vc = us::makeEngineVoice(cc, bank.get(), 57, 0.9, 0, -1, o, sr); auto yc = held(*vc, cc2);
+            const double drop = rmsDb(yc, 0.2, 0.45) - rmsDb(yc, 0.6, 0.95);
+            auto cp = engCh("chip"); cp.inst.p.set("envstep", 0.0); auto cp2 = cp; cp2.inst.p.set("duty", juce::String("12.5 %")); cp2.inst.p.set("vol", 4.0); auto vp = us::makeEngineVoice(cp, bank.get(), 69, 0.9, 0, -1, o, sr); auto yp = held(*vp, cp2);
+            const double chipDrop = rmsDb(yp, 0.2, 0.45) - rmsDb(yp, 0.6, 0.95);
+            check(before > 0.05 && after > 0.05 && stay < after * 0.1 && drop > 15 && chipDrop > 6 && finite(yc) && finite(yp),
+                  "held notes follow live knob moves: synth an octave up mid-note (" + std::to_string(before) + " at 440 Hz, then " + std::to_string(after) + " at 880 Hz), Attractor level "
+                  + std::to_string(drop) + " dB down, Handheld chip volume " + std::to_string(chipDrop) + " dB down");
+        }
         // INSTRUMENT CHECKS
     }
     std::cout << (fails ? "FAILED: " + std::to_string(fails) : std::string("all passed")) << "\n";

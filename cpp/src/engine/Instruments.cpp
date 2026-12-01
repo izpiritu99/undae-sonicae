@@ -47,19 +47,26 @@ class EngineVoice : public Voice {
 public:
     EngineVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o) {
         note = n; t0 = t; env.a = p.num("a", 0.005); env.d = p.num("d", 0.4); env.s = p.num("s", 0.7); env.r = p.num("r", 0.3);
-        gain = std::pow(clampd(vel, 0, 1), 1.0 + p.num("vel", 0.6)) * p.num("gain", 0.7); bendBase = o.bend; bend.v = o.bend; relAt = dur >= 0 ? t + dur : 1e30; pan = o.pan; velocity = vel;
+        gain = std::pow(clampd(vel, 0, 1), 1.0 + p.num("vel", 0.6)) * p.num("gain", 0.7); gainNow = gain; bendBase = o.bend; bend.v = o.bend; relAt = dur >= 0 ? t + dur : 1e30; pan = o.pan; velocity = vel;
     }
     bool stereo() const override { return true; }
-    void trim(double k) { gain *= k; }   // each instrument's own make-up, so all of them sit at about the regular synth's level
+    void trim(double k) { trimK = k; gain *= k; gainNow = gain; }   // each instrument's own make-up, so all of them sit at about the regular synth's level
+    // a setting moved while the note sounds: the note takes the new values from here on (the level glides there)
+    void retune(const Channel& c) override {
+        const FxSlot& p = c.inst; if (p.type.empty()) return;
+        env.a = p.num("a", 0.005); env.d = p.num("d", 0.4); env.s = p.num("s", 0.7); if (!killed) env.r = p.num("r", 0.3);
+        gain = std::pow(clampd(velocity, 0, 1), 1.0 + p.num("vel", 0.6)) * p.num("gain", 0.7) * trimK;
+        params(p);
+    }
     void release(double t) override { relAt = std::min(relAt, t); released = true; }
-    void kill(double t) override { relAt = std::min(relAt, t); env.r = 0.01; released = true; if (own && killedAt < 0) killedAt = std::max(t, t0); }
+    void kill(double t) override { relAt = std::min(relAt, t); env.r = 0.01; killed = true; released = true; if (own && killedAt < 0) killedAt = std::max(t, t0); }
     void slide(int to, double t, double d) override { bend.glide(bendBase + (to - note) * 100.0, t, d); }
     void setBend(double cents) override { bend.v = cents; bend.ts = -1; }
     void render(float* L, float* R, float*, int n, double t, double sr) override {
-        const double dt = 1 / sr;
+        const double dt = 1 / sr, gk = 1 - std::exp(-1 / (0.005 * sr));
         for (int i = 0; i < n; i++, t += dt) {
             if (t < t0) continue; if (t >= end) break;
-            double e;
+            double e; gainNow += (gain - gainNow) * gk;
             if (own) {   // the instrument shapes its own level (chips): the envelope here only fades a stolen voice
                 if (t >= relAt && !keyOff) { keyOff = true; noteOff(); }
                 if (killedAt >= 0) { e = std::max(0.0, 1 - (t - killedAt) / 0.01); if (e <= 0) { end = t; break; } } else e = 1;
@@ -70,15 +77,16 @@ public:
             }
             const double f = mtof(note) * std::exp2(bend.at(t) / 1200);
             double l = 0, r = 0; tick(f, e, t - t0, sr, l, r);
-            float yl = (float)(l * e * gain), yr = (float)(r * e * gain); if (pan != 0) panStereo(yl, yr, pan);   // a per-note pan
+            float yl = (float)(l * e * gainNow), yr = (float)(r * e * gainNow); if (pan != 0) panStereo(yl, yr, pan);   // a per-note pan
             L[i] += yl; R[i] += yr;
         }
     }
 protected:
     virtual void tick(double f, double env, double age, double sr, double& l, double& r) = 0;
+    virtual void params(const FxSlot&) {}     // the instrument's own settings that can change under a sounding note
     virtual void noteOff() {}                 // own-envelope instruments: the key came up
     virtual bool finished() const { return false; }   // ... and their sound has died away
-    bool own = false, keyOff = false; double killedAt = -1;
+    bool own = false, keyOff = false, killed = false; double killedAt = -1, trimK = 1, gainNow = 0.5;
     Env env; double gain = 0.5, relAt = 1e30, bendBase = 0, pan = 0, velocity = 0.8; Glider bend;
 };
 
@@ -113,14 +121,16 @@ class ChaosVoice : public EngineVoice {
     static double outY(const Sys& s) { return s.kind == 1 ? s.y * 0.038 : s.kind == 2 ? s.y * 0.55 : s.y * 0.085; }
 public:
     ChaosVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o) : EngineVoice(p, n, vel, t, dur, o) {
-        const auto kinds = { "Rossler spiral", "Lorenz butterfly", "Duffing spring" };
-        s1.kind = pickOpt(p, "sys1", kinds); s2.kind = pickOpt(p, "sys2", { "Duffing spring", "Rossler spiral", "Lorenz butterfly" }); s2.kind = s2.kind == 0 ? 2 : s2.kind == 1 ? 0 : 1;
-        s1.chaos = p.num("chaos1", 0.5); s2.chaos = p.num("chaos2", 0.3); ratio2 = std::pow(2.0, p.num("ratio2", 7) / 12); mix2 = p.num("mix2", 0.3); am = p.num("am", 0); fm = p.num("fm", 0.2);
-        evolve = p.num("evolve", 0.2); width = p.num("width", 0.5); cut = p.num("cut", 6000); res = p.num("res", 0.2); fenv = p.num("fenv", 0.3);
-        Rng& r = globalRng(); s1.x = 0.1 + 0.05 * r.bi(); s1.y = 0.05 * r.bi(); s1.z = s1.kind == 1 ? 20 : 0; s2.x = 0.1 + 0.05 * r.bi(); s2.z = s2.kind == 1 ? 20 : 0; evPh = r.next();
-        if (s1.kind == 1) { s1.x = 1; s1.y = 1; } if (s2.kind == 1) { s2.x = 1; s2.y = 1; }
+        s1.kind = s2.kind = -1; params(p); evPh = globalRng().next();
     }
 protected:
+    static void start(Sys& s, int kind) { Rng& r = globalRng(); s.kind = kind; s.x = 0.1 + 0.05 * r.bi(); s.y = 0.05 * r.bi(); s.z = kind == 1 ? 20 : 0; if (kind == 1) { s.x = 1; s.y = 1; } }
+    void params(const FxSlot& p) override {   // a different system starts from its own resting place
+        const int k1 = pickOpt(p, "sys1", { "Rossler spiral", "Lorenz butterfly", "Duffing spring" }); int k2 = pickOpt(p, "sys2", { "Duffing spring", "Rossler spiral", "Lorenz butterfly" }); k2 = k2 == 0 ? 2 : k2 == 1 ? 0 : 1;
+        if (k1 != s1.kind) start(s1, k1); if (k2 != s2.kind) start(s2, k2);
+        s1.chaos = p.num("chaos1", 0.5); s2.chaos = p.num("chaos2", 0.3); ratio2 = std::pow(2.0, p.num("ratio2", 7) / 12); mix2 = p.num("mix2", 0.3); am = p.num("am", 0); fm = p.num("fm", 0.2);
+        evolve = p.num("evolve", 0.2); width = p.num("width", 0.5); cut = p.num("cut", 6000); res = p.num("res", 0.2); fenv = p.num("fenv", 0.3);
+    }
     void tick(double f, double e, double age, double sr, double& l, double& r) override {
         evPh += 0.13 / sr; const double ev = evolve * 0.5 * std::sin(2 * PI * evPh);
         advance(s2, f * ratio2, sr, 1, juce::jlimit(0.0, 1.0, s2.chaos + ev));
@@ -147,15 +157,12 @@ class ResonatorVoice : public EngineVoice {
     int model = 0; double pressure = 0.5, position = 0.12, damp = 0.4, inharm = 0.3, noise = 0.1, body = 0.4, bsize = 0.5, vib = 0.1, cut = 8000, res = 0.1, fenv = 0;
     DelayLine neck, bridge, bore; double brLp = 0, boreLp = 0, vibPh = 0; Rng rng{ 0x51A7 };
     struct Mode { double b1 = 0, b2 = 0, y1 = 0, y2 = 0, amp = 0; } modes[8]; bool struck = false;
-    Biquad bodyF[4]; Svf fl; DcBlock dc;
+    Biquad bodyF[4]; Svf fl; DcBlock dc; double srV = 48000, bodyAt = -1;
 public:
     ResonatorVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o, double sr) : EngineVoice(p, n, vel, t, dur, o) {
-        model = pickOpt(p, "model", { "bowed string", "blown pipe", "struck metal" }); pressure = p.num("pressure", 0.5); position = p.num("position", 0.12); damp = p.num("damp", 0.4);
-        inharm = p.num("inharm", 0.3); noise = p.num("noise", 0.1); body = p.num("body", 0.4); bsize = p.num("bsize", 0.5); vib = p.num("vib", 0.1); cut = p.num("cut", 8000); res = p.num("res", 0.1); fenv = p.num("fenv", 0);
+        srV = sr; for (auto& bq : bodyF) bq.type = FilterType::Bandpass; params(p);
         neck.init((size_t)(sr / 20) + 8); bridge.init((size_t)(sr / 20) + 8); bore.init((size_t)(sr / 20) + 8);
-        const double bf[4] = { 220, 410, 980, 2400 }, bq[4] = { 6, 8, 10, 7 };
-        for (int k = 0; k < 4; k++) { bodyF[k].type = FilterType::Bandpass; bodyF[k].set(sr, bf[k] * (0.5 + bsize), bq[k], 0); }
-        if (model == 2) {   // modal metal: ratios between a free bar and a bell, stretched
+        {   // modal metal (worked out for every model, so switching to it under a held note strikes at once): ratios between a free bar and a bell, stretched
             const double bar[8] = { 1, 2.756, 5.404, 8.933, 13.34, 18.64, 24.81, 31.87 }, bell[8] = { 1, 2.0, 2.4, 3.0, 4.07, 5.43, 6.8, 8.2 };
             const double f0 = mtof(n), decay = 0.3 + (1 - damp) * 5;
             for (int k = 0; k < 8; k++) {
@@ -167,6 +174,12 @@ public:
         }
     }
 protected:
+    void params(const FxSlot& p) override {
+        const int m = pickOpt(p, "model", { "bowed string", "blown pipe", "struck metal" }); if (m != model && m == 2) struck = false; model = m;
+        pressure = p.num("pressure", 0.5); position = p.num("position", 0.12); damp = p.num("damp", 0.4);
+        inharm = p.num("inharm", 0.3); noise = p.num("noise", 0.1); body = p.num("body", 0.4); bsize = p.num("bsize", 0.5); vib = p.num("vib", 0.1); cut = p.num("cut", 8000); res = p.num("res", 0.1); fenv = p.num("fenv", 0);
+        if (bsize != bodyAt) { bodyAt = bsize; const double bf[4] = { 220, 410, 980, 2400 }, bq[4] = { 6, 8, 10, 7 }; for (int k = 0; k < 4; k++) bodyF[k].set(srV, bf[k] * (0.5 + bsize), bq[k], 0); }
+    }
     void tick(double f, double e, double age, double sr, double& l, double& r) override {
         vibPh += 5.2 / sr; const double fv = f * (1 + vib * 0.006 * std::sin(2 * PI * vibPh) * std::min(1.0, age * 2));
         double y = 0;
@@ -208,11 +221,16 @@ class ChipVoice : public EngineVoice {
     static int regFor(double f, double clock) { return juce::jlimit(0, 2047, (int)std::lround(2048 - clock / std::max(1.0, f))); }
 public:
     ChipVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o, double sr) : EngineVoice(p, n, vel, t, dur, o) {
-        own = true; voice = pickOpt(p, "voice", { "pulse", "wave", "noise" }); duty = pickOpt(p, "duty", { "50 %", "25 %", "12.5 %", "75 %" }); duty = duty == 0 ? 2 : duty == 1 ? 1 : duty == 2 ? 0 : 3;
-        vol0 = (int)std::lround(p.num("vol", 15)); envDir = pickOpt(p, "envdir", { "down", "up" }); envStep = (int)std::lround(p.num("envstep", 2));
+        own = true; waveSet = -1; params(p); vol = vol0; capK = std::pow(0.999958, 4194304.0 / sr);
+    }
+protected:
+    // every setting is a register a game could rewrite under a playing note: a new Volume restarts the envelope there
+    void params(const FxSlot& p) override {
+        voice = pickOpt(p, "voice", { "pulse", "wave", "noise" }); duty = pickOpt(p, "duty", { "50 %", "25 %", "12.5 %", "75 %" }); duty = duty == 0 ? 2 : duty == 1 ? 1 : duty == 2 ? 0 : 3;
+        const int v0 = (int)std::lround(p.num("vol", 15)); if (v0 != vol0 && !keyOff) { vol = v0; envClock = 0; } vol0 = v0;
+        envDir = pickOpt(p, "envdir", { "down", "up" }); envStep = (int)std::lround(p.num("envstep", 2));
         sweepPace = (int)std::lround(p.num("sweep", 0)); sweepDir = pickOpt(p, "sweepdir", { "up", "down" }); sweepShift = (int)std::lround(p.num("shift", 2));
-        noiseWidth = pickOpt(p, "width", { "15-bit", "7-bit" }) ? 7 : 15; waveSet = pickOpt(p, "wave", { "triangle", "saw", "square", "sine", "organ", "buzz" });
-        vol = vol0; capK = std::pow(0.999958, 4194304.0 / sr);
+        noiseWidth = pickOpt(p, "width", { "15-bit", "7-bit" }) ? 7 : 15; const int ws = pickOpt(p, "wave", { "triangle", "saw", "square", "sine", "organ", "buzz" }); if (ws == waveSet) return; waveSet = ws;
         for (int i = 0; i < 32; i++) { const double x = i / 32.0; double v;
             switch (waveSet) { case 1: v = x; break; case 2: v = x < 0.5 ? 1 : 0; break; case 3: v = 0.5 + 0.5 * std::sin(2 * PI * x); break;
                 case 4: v = 0.5 + 0.25 * std::sin(2 * PI * x) + 0.15 * std::sin(4 * PI * x) + 0.1 * std::sin(6 * PI * x); break; case 5: v = (i * 7 % 16) / 15.0; break; default: v = 1 - std::abs(2 * x - 1); }
@@ -310,14 +328,17 @@ class FmChipVoice : public EngineVoice {
     }
 public:
     FmChipVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o, double) : EngineVoice(p, n, vel, t, dur, o) {
-        own = true; alg = juce::jlimit(0, 7, (int)std::lround(p.num("alg", 4))); fb = juce::jlimit(0, 7, (int)std::lround(p.num("fb", 5)));
+        own = true; params(p); for (auto& q : op) { q.att = 1023; q.stage = 0; }
+    }
+protected:
+    void params(const FxSlot& p) override {   // the chip's registers: rewritten under a playing note, each operator keeps where its envelope is
+        alg = juce::jlimit(0, 7, (int)std::lround(p.num("alg", 4))); fb = juce::jlimit(0, 7, (int)std::lround(p.num("fb", 5)));
         static const double lfoT[8] = { 3.98, 5.56, 6.02, 6.37, 6.88, 9.63, 48.1, 72.2 }; const int lf = (int)std::lround(p.num("lfo", 0)); lfoHz = lf > 0 ? lfoT[std::min(7, lf - 1)] : 0;
         ams = juce::jlimit(0, 3, (int)std::lround(p.num("ams", 0))); fms = juce::jlimit(0, 7, (int)std::lround(p.num("fms", 0))); ladder = p.str("ladder", "on") == "on"; model1 = p.str("lowpass", "on") == "on";
         for (int k = 0; k < 4; k++) { const std::string s = std::to_string(k + 1); auto& q = op[k];
             auto I = [&](const char* nm, double def) { return (int)std::lround(p.num((nm + s).c_str(), def)); };
-            const int defTl[4] = { 30, 20, 25, 0 }; q.mul = I("mul", k == 0 ? 2 : 1); q.dt = I("dt", 0); q.tl = I("tl", defTl[k]); q.ar = I("ar", 31); q.d1r = I("d1r", 8); q.d1l = I("d1l", 3); q.d2r = I("d2r", 2); q.rr = I("rr", 7); q.att = 1023; q.stage = 0; }
+            const int defTl[4] = { 30, 20, 25, 0 }; q.mul = I("mul", k == 0 ? 2 : 1); q.dt = I("dt", 0); q.tl = I("tl", defTl[k]); q.ar = I("ar", 31); q.d1r = I("d1r", 8); q.d1l = I("d1l", 3); q.d2r = I("d2r", 2); q.rr = I("rr", 7); }
     }
-protected:
     void noteOff() override { for (auto& q : op) q.stage = 3; }
     bool finished() const override { for (auto& q : op) if (q.att < 1000) return false; return true; }
     void tick(double f, double, double, double sr, double& l, double& r) override {
@@ -402,14 +423,20 @@ class PartialsVoice : public EngineVoice {
 public:
     PartialsVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o) : EngineVoice(p, n, vel, t, dur, o) {
         smp = p.str("sample", ""); if (!smp.empty()) P = lookup(store().partials, smp);
-        K = juce::jlimit(1, Partials::K, (int)std::lround(p.num("count", 48))); speed = p.num("speed", 1); susAt = p.num("sus", 0.3); stretch = p.num("stretch", 0); shift = p.num("shift", 0);
-        oddEven = p.num("oddeven", 0); tilt = p.num("tilt", 0); fmAmt = p.num("fm", 0); fmRatio = p.num("fmratio", 2); spread = p.num("spread", 0.7); orbit = p.num("orbit", 0.2);
-        Rng& r = globalRng(); for (int k = 0; k < K; k++) { ph[k] = r.next(); pan0[k] = (k % 2 ? 1 : -1) * (0.3 + 0.7 * r.next());
-            const double oe = (k % 2 == 0) ? 1 + std::min(0.0, oddEven) : 1 - std::max(0.0, oddEven);   // k even = odd harmonic (1st, 3rd...)
-            gainK[k] = oe * dbToGain(tilt * std::log2(k + 1.0)); }
+        Rng& r = globalRng(); for (int k = 0; k < Partials::K; k++) { ph[k] = r.next(); pan0[k] = (k % 2 ? 1 : -1) * (0.3 + 0.7 * r.next()); }
+        params(p);
         if (smp.empty() || P) { if (!P) { static std::shared_ptr<const Partials> saw = sawPartials(); P = saw; } setup(); }
     }
 protected:
+    void params(const FxSlot& p) override {
+        K = juce::jlimit(1, Partials::K, (int)std::lround(p.num("count", 48))); speed = p.num("speed", 1); susAt = p.num("sus", 0.3); stretch = p.num("stretch", 0); shift = p.num("shift", 0);
+        oddEven = p.num("oddeven", 0); tilt = p.num("tilt", 0); fmAmt = p.num("fm", 0); fmRatio = p.num("fmratio", 2); spread = p.num("spread", 0.7); orbit = p.num("orbit", 0.2);
+        for (int k = 0; k < Partials::K; k++) {
+            const double oe = (k % 2 == 0) ? 1 + std::min(0.0, oddEven) : 1 - std::max(0.0, oddEven);   // k even = odd harmonic (1st, 3rd...)
+            gainK[k] = oe * dbToGain(tilt * std::log2(k + 1.0)); }
+        for (int k = K; k < Partials::K; k++) { dgl[k] = -gl[k] / 32; dgr[k] = -gr[k] / 32; }   // partials taken away fade out
+        if (P) setup();
+    }
     void tick(double f, double, double age, double sr, double& l, double& r) override {
         if (!P) {   // the sound's analysis was busy being stored: look again (for up to half a second, then a plain sawtooth)
             if (++tries % 256 == 1) P = lookup(store().partials, smp);
@@ -427,10 +454,12 @@ protected:
                 const double pn = juce::jlimit(-1.0, 1.0, pan0[k] * spread * std::cos(2 * PI * (orbPh + k * 0.137))), ang = (pn + 1) * PI / 4;
                 const float tl = (float)(a * std::cos(ang)), tr = (float)(a * std::sin(ang)); dgl[k] = (tl - gl[k]) / 32; dgr[k] = (tr - gr[k]) / 32;
             }
+            for (int k = K; k < Partials::K; k++) { dgl[k] = -gl[k] / 32; dgr[k] = -gr[k] / 32; }
         }
         fmPh += f * fmRatio / sr; const double fm = fmAmt > 0 ? fmAmt * fsin(fmPh) : 0;
         double yl = 0, yr = 0; const float* T = sineTab().data();
-        for (int k = 0; k < K; k++) {
+        for (int k = 0; k < Partials::K; k++) {
+            if (k >= K) { if (gl[k] == 0 && gr[k] == 0) continue; if (std::abs(gl[k]) < 1e-5f && std::abs(gr[k]) < 1e-5f) { gl[k] = gr[k] = dgl[k] = dgr[k] = 0; continue; } }
             gl[k] += dgl[k]; gr[k] += dgr[k];
             double& p = ph[k]; p += inc[k] * (1 + fm * fmw[k]); if (p >= 1 || p < 0) p -= std::floor(p);
             if (gl[k] == 0 && gr[k] == 0) continue;
@@ -470,14 +499,18 @@ class ImageVoice : public EngineVoice {
     }
 public:
     ImageVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o) : EngineVoice(p, n, vel, t, dur, o) {
-        keyA = imgKey(p.str("imgA", ""), 0); keyB = imgKey(p.str("imgB", ""), 1); A = lookup(store().images, keyA); B = lookup(store().images, keyB);
+        params(p);
+    }
+protected:
+    void params(const FxSlot& p) override {   // a redrawn picture takes over as soon as it is ready
+        const auto ka = imgKey(p.str("imgA", ""), 0), kb = imgKey(p.str("imgB", ""), 1);
+        if (ka != keyA || !A) { keyA = ka; if (auto x = lookup(store().images, keyA)) A = x; } if (kb != keyB || !B) { keyB = kb; if (auto x = lookup(store().images, keyB)) B = x; }
         modeA = pickOpt(p, "modeA", { "wavetable", "spectrum", "raw" }); modeB = pickOpt(p, "modeB", { "spectrum", "wavetable", "raw" }); modeB = modeB == 0 ? 1 : modeB == 1 ? 0 : 2;
         waveC = pickOpt(p, "waveC", { "sine", "saw", "square", "noise" });
         scanA = p.num("scanA", 0); scanB = p.num("scanB", 0); speedA = p.num("speedA", 0.2); speedB = p.num("speedB", 0.1); lvlA = p.num("lvlA", 0.7); lvlB = p.num("lvlB", 0.4); lvlC = p.num("lvlC", 0.2);
         pitchB = p.num("pitchB", 0); pitchC = p.num("pitchC", -12); fm = p.num("fm", 0); ring = p.num("ring", 0); drive = p.num("drive", 0.3); crush = p.num("crush", 0); cut = p.num("cut", 9000); res = p.num("res", 0.2);        fenv = p.num("fenv", 0.2);
         mulB = std::exp2(pitchB / 12); mulC = std::exp2(pitchC / 12);
     }
-protected:
     void tick(double f, double e, double age, double sr, double& l, double& r) override {
         if (!A || !B) {   // the pictures were busy being stored (a drawing stroke): look again every few milliseconds
             if (++tries % 128 == 1) { if (!A) A = lookup(store().images, keyA); if (!B) B = lookup(store().images, keyB); }
@@ -581,14 +614,16 @@ public:
     GooVoice(const Channel& C, const SampleBank* bank, int n, double vel, double t, double dur, const NoteOpts& o, double sr) : EngineVoice(C.inst, n, vel, t, dur, o) {
         own = true; const auto& p = C.inst; const char* def[4] = { "808:kick", "808:snare", "808:clap", "808:hat" };
         for (int k = 0; k < 4; k++) { const auto id = p.str(("s" + std::to_string(k + 1)).c_str(), def[k]); if (bank && !id.empty()) smp[k] = bank->get(id); }
-        swirl = p.num("swirl", 0.6); visc = p.num("visc", 0.3); sx = p.num("stirx", 0.5); sy = p.num("stiry", 0.5); lx = p.num("listenx", 0.25); ly = p.num("listeny", 0.25);
-        drift = p.num("drift", 0.2); wobble = p.num("wobble", 0.2); goo = p.num("goo", 0.5); tone = p.num("tone", 6000); rate = std::pow(2.0, (n - 60) / 12.0); stepN = std::max(32, (int)(sr / 375));
+        swirl = p.num("swirl", 0.6); sx = p.num("stirx", 0.5); sy = p.num("stiry", 0.5); params(p); rate = std::pow(2.0, (n - 60) / 12.0); stepN = std::max(32, (int)(sr / 375));
         if (p.str("keep", "off") == "on") { fl = &keptFluids()[C.id]; }
         if (!fl->init) fl->reset(); else if (fl == &own_) fl->reset();
         fl->stir(sx, sy, (2 + swirl * 10) * vel);
         drPh = globalRng().next(); blend(sr); for (int k = 0; k < 4; k++) w[k] = wT[k];   // the blend from the first sample on
     }
 protected:
+    void params(const FxSlot& p) override {   // how the fluid flows and where it is heard (Stir acts on the next hit)
+        visc = p.num("visc", 0.3); lx = p.num("listenx", 0.25); ly = p.num("listeny", 0.25); drift = p.num("drift", 0.2); wobble = p.num("wobble", 0.2); goo = p.num("goo", 0.5); tone = p.num("tone", 6000);
+    }
     void blend(double sr) {   // the dyes at the listening point (which drifts in a slow circle) set the mix
         drPh += drift * stepN / sr * 0.7; const double px = juce::jlimit(0.02, 0.98, lx + drift * 0.2 * std::cos(2 * PI * drPh)), py = juce::jlimit(0.02, 0.98, ly + drift * 0.2 * std::sin(2 * PI * drPh));
         double sum = 0; for (int k = 0; k < 4; k++) { wT[k] = smp[k] ? std::max(0.f, fl->at(fl->d[k], px, py)) : 0; sum += wT[k]; }

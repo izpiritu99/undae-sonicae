@@ -473,6 +473,7 @@ struct Engine::Graph {
     void sync(std::shared_ptr<Project> np) {
         auto keep = P; P = std::move(np); const Project& p = *P;   // keep: the old snapshot lives until every pointer has moved over
         for (size_t i = 0; i < strips.size() && i < p.channels.size(); i++) { strips[i]->c = &p.channels[i]; strips[i]->vol = p.channels[i].vol; strips[i]->pan = p.channels[i].pan; byChan[p.channels[i].id] = strips[i].get();
+            for (auto& v : strips[i]->voices) v->retune(p.channels[i]);   // notes already sounding follow the knobs (live edits)
             if (strips[i]->plug && strips[i]->plug->ready() && p.channels[i].plug.getDynamicObject()) pushParams(*strips[i]->plug, p.channels[i].plug.getDynamicObject()->getProperties()); }
         for (size_t i = 0; i < buses.size() && i < p.buses.size(); i++) {
             BusNode& n = *buses[i]; const Bus& b = p.buses[i]; n.b = &b; n.vol = b.vol; n.pan = b.pan;

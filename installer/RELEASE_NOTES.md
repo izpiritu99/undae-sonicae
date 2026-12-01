@@ -28,6 +28,10 @@ own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Project
 - **Even levels**: every experimental instrument now plays at about the regular synth's level, so chords no longer clip
   or push the master limiter. The band destroyer matches each band's level before and after its distortion, so its
   shapes and Drive change the character, not the loudness.
+- **Hear knob moves on held notes**: hold a note and turn a knob on the synth, sampler or any experimental instrument,
+  and the note changes as you turn. Pitch, levels, waves, filters, drive, envelopes, LFOs, modulation and every
+  experimental instrument's settings all work this way (effects already did). Switching oscillators on, or changing the
+  unison count, still takes effect from the next note.
 - **No more missing notes**: Partials is about six times lighter and Image synth twice as light, so chords no longer
   overload the audio. An Image synth note played while a picture was being stored now sounds instead of staying silent.
 
