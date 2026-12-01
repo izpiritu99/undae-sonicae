@@ -65,7 +65,7 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc /Qp "/DAppVersion=$v" installer\windows.iss; if ($LASTEXITCODE) { exit 1 }
           $p = "dist\portable\Undae Sonicae"; New-Item -ItemType Directory -Force $p | Out-Null
-          Copy-Item "cpp\build\UndaeSonicae_artefacts\Release\Undae Sonicae.exe", "native\bin\undae-vsthost.exe", "native\bin\undae-vsthost32.exe", "app\img\wordmark.png" $p
+          Copy-Item "cpp\build\UndaeSonicae_artefacts\Release\Undae Sonicae.exe", "native\bin\undae-vsthost.exe", "native\bin\undae-vsthost32.exe", "art\wordmark.png" $p
           Copy-Item "cpp\build\UndaeSonicae_artefacts\Release\*.dll" $p   # LAME and the C++ runtime
           Compress-Archive -Path $p -DestinationPath "dist\Undae-Sonicae-$v-windows-portable.zip"
           Get-ChildItem dist -File

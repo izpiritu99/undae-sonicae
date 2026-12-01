@@ -57,8 +57,8 @@ juce_add_gui_app(UndaeSonicae
   PRODUCT_NAME "Undae Sonicae"
   COMPANY_NAME "Undae Sonicae"
   BUNDLE_ID "app.undaesonicae.native"
-  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/../app/icons/icon-512.png"
-  ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/../app/icons/icon-64.png"
+  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/../art/icon-512.png"
+  ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/../art/icon-64.png"
   ${US_APPLE_OPTS})
 target_sources(UndaeSonicae PRIVATE src/app/AppMain.cpp src/app/Doc.cpp)
 target_include_directories(UndaeSonicae PRIVATE src/app)

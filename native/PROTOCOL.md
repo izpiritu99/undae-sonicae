@@ -4,8 +4,8 @@ The plug-in host is a separate process. It listens for one WebSocket connection 
 `ws://127.0.0.1:<port>/?t=<token>` and refuses connections without the token or from a non-local `Origin`.
 On start it prints one line of JSON to stdout: `{"port":N,"token":"..."}`.
 
-The app side is `app/js/audio/bridge.js`. `native/ref-host.js` is a stand-in that implements this protocol without
-loading plug-ins (it halves the level), used to test the bridge.
+The app side is `cpp/src/engine/PluginHost.cpp`. `native/ref-host.js` is a stand-in that implements this protocol without
+loading plug-ins (it halves the level); it was used to test the web edition's bridge.
 
 ## Audio: binary messages, little-endian
 

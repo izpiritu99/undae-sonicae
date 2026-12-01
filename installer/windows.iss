@@ -42,7 +42,7 @@ Source: "{#BuildDir}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion s
 Source: "{#BuildDir}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\native\bin\undae-vsthost.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\native\bin\undae-vsthost32.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\app\img\wordmark.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\art\wordmark.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\cpp\examples\first-light.undae.json"; DestDir: "{app}\examples"; Flags: ignoreversion
 
 [Icons]

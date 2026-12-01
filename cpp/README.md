@@ -1,7 +1,8 @@
-# Undae Sonicae — native edition (C++ / JUCE)
+# Undae Sonicae (C++ / JUCE)
 
-A native rewrite of the app, without Electron or any JavaScript runtime. It reads the same project files
-(`.undae.json`, saved from the current app with File › Save project file) and aims to sound the same.
+The app, without Electron or any JavaScript runtime. It began as a rewrite of the web edition (removed on 2026-11-30,
+still in the git history): the project format (`.undae.json`) and much of the sound were carried over from it, and
+source comments that name `app/js/...` files refer to that history.
 
 ## Build
 
@@ -62,7 +63,7 @@ src/engine/   no user interface; shared by everything
   Dsp         Web Audio-equivalent building blocks: biquads (Web Audio formulas, Q in dB for low/high-pass),
               equal-power panner, wave shapers, band-limited wave tables (PeriodicWave normalisation),
               AudioParam-style timelines, the synth's ADSR, delay lines
-  Project     the project model, read from the app's JSON (field names and defaults from app/js/state.js)
+  Project     the project model, read from the project JSON (field names and defaults from the web edition's state.js)
   Samples     the 808 kit and stock instruments, synthesised as app/js/audio/drums.js does; samples inside project files
   Voices      the synth voice (app/js/audio/synth.js) and the sample voice
   Effects     the mixer effects (app/js/audio/fx.js) and a compressor modelled on DynamicsCompressorNode

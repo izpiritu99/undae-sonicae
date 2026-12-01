@@ -19,8 +19,8 @@ app() {
   D="$1"; mkdir -p "$D"
   cp "$B/UndaeSonicae_artefacts/Release/Undae Sonicae" "$D/undae-sonicae"
   for f in undae-host undae-test.clap undae-vsthost.exe undae-vsthost32.exe; do [ -f "$ROOT/native/bin/$f" ] && cp "$ROOT/native/bin/$f" "$D/"; done
-  cp "$ROOT/app/img/wordmark.png" "$D/wordmark.png"
-  cp "$ROOT/app/icons/icon-512.png" "$D/icon.png"
+  cp "$ROOT/art/wordmark.png" "$D/wordmark.png"
+  cp "$ROOT/art/icon-512.png" "$D/icon.png"
   strip "$D/undae-sonicae" 2> /dev/null || true
 }
 desktop() {   # $1: Exec line
@@ -43,8 +43,8 @@ R="$STAGE/deb"; app "$R/opt/undae-sonicae-native"
 mkdir -p "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/icons/hicolor/512x512/apps" "$R/usr/share/icons/hicolor/64x64/apps" "$R/DEBIAN"
 ln -s /opt/undae-sonicae-native/undae-sonicae "$R/usr/bin/undae-sonicae-native"
 desktop undae-sonicae-native > "$R/usr/share/applications/undae-sonicae-native.desktop"
-cp "$ROOT/app/icons/icon-512.png" "$R/usr/share/icons/hicolor/512x512/apps/undae-sonicae-native.png"
-cp "$ROOT/app/icons/icon-64.png" "$R/usr/share/icons/hicolor/64x64/apps/undae-sonicae-native.png"
+cp "$ROOT/art/icon-512.png" "$R/usr/share/icons/hicolor/512x512/apps/undae-sonicae-native.png"
+cp "$ROOT/art/icon-64.png" "$R/usr/share/icons/hicolor/64x64/apps/undae-sonicae-native.png"
 SIZE=$(du -sk "$R/opt" | cut -f1)
 cat > "$R/DEBIAN/control" << EOF
 Package: undae-sonicae-native
@@ -80,7 +80,7 @@ exec "$HERE/usr/lib/undae-sonicae/undae-sonicae" "$@"
 EOF
   chmod +x "$A/AppRun"
   desktop undae-sonicae > "$A/undae-sonicae-native.desktop"
-  cp "$ROOT/app/icons/icon-512.png" "$A/undae-sonicae-native.png"; ln -sf undae-sonicae-native.png "$A/.DirIcon"
+  cp "$ROOT/art/icon-512.png" "$A/undae-sonicae-native.png"; ln -sf undae-sonicae-native.png "$A/.DirIcon"
   OUT="$ROOT/dist/Undae Sonicae Native-$VER.AppImage"
   "$MKSQ" "$A" "$STAGE/app.squashfs" -root-owned -noappend -comp gzip -quiet > /dev/null
   cat "$RT" "$STAGE/app.squashfs" > "$OUT"; chmod +x "$OUT"

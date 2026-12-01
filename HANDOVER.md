@@ -2,6 +2,12 @@
 
 Written on 2026-11-12 at the end of the Windows session. Read this first.
 
+**The web edition was removed on 2026-11-30.** `app/`, `desktop/` (Electron), `android/` (Capacitor), `tools/`
+(its server, plug-in bridge and share gateway), `package.json` and `.claude/launch.json` are gone; the C++ / JUCE edition
+in `cpp/` is the only app. The icons and wordmark it used from `app/` moved to `art/` (`icon-{512,192,64}.png`,
+`wordmark.png`), with `tools/cutout.py` as `art/cutout.py`. Sections below about the web edition, npm, Electron or
+Capacitor are history; that code is in the git history up to the 0.5.1 release.
+
 **Continuing on Windows (from 2026-11-17)?** The task there is a native Windows build of the C++ / JUCE edition. Start
 with the last section, "Native edition on Windows", then read "Native edition (C++ / JUCE)" for the background.
 

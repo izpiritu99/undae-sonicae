@@ -2,14 +2,10 @@
 
 A pattern-based DAW: a step-sequencer rack, piano roll, song arranger and mixer, with its own synth, sampler and more
 than forty built-in effects, plus VST2, VST3 and Audio Unit plug-ins on the desktop. It runs on Windows, macOS, Linux and
-Android, and every edition opens the same project files (`.undae.json`).
+Android from one C++ / JUCE code base (`cpp/`), and every platform opens the same project files (`.undae.json`).
 
-There are two editions in this repository:
-
-| Edition | Where | Status |
-| --- | --- | --- |
-| **Native** (C++ / JUCE) | `cpp/` | The main edition, being developed. Windows, macOS, Linux, Android. |
-| Web (JavaScript, Web Audio) | `app/`, wrapped by Electron (`desktop/`) and Capacitor (`android/`) | The original. Kept working, but newer features are native-only. |
+The original web edition (JavaScript and Web Audio, with Electron and Capacitor shells) was removed on 2026-11-30; it
+is still in the git history before that date.
 
 ## Download
 
@@ -20,14 +16,12 @@ ask once).
 
 ## Build it yourself
 
-### Native edition
-
 | Platform | How | Needs |
 | --- | --- | --- |
 | Windows | `cpp\build-win.bat` → `cpp\build\UndaeSonicae_artefacts\Release\Undae Sonicae.exe` | Visual Studio 2022 or its Build Tools ("Desktop development with C++") |
-| macOS | `cpp/build-mac.sh` → `cpp/dist/Undae-Sonicae-0.3.0-mac.dmg` (universal: Apple Silicon and Intel, macOS 11+) | Xcode command line tools, `brew install cmake ninja lame` |
+| macOS | `cpp/build-mac.sh` → `cpp/dist/Undae-Sonicae-<version>-mac.dmg` (universal: Apple Silicon and Intel, macOS 11+) | Xcode command line tools, `brew install cmake ninja lame` |
 | macOS without a Mac | Push to GitHub: `.github/workflows/mac.yml` builds, tests and uploads the `.dmg` on an Intel Mac | A GitHub repository |
-| A release | Actions › Release › Run workflow (or `gh workflow run release.yml -f version=0.3.0`): Windows installer and zip, Mac `.dmg`, Linux AppImage and `.deb`, published as release `v<version>`; `platforms=windows` (etc.) rebuilds only some | A GitHub repository |
+| A release | Actions › Release › Run workflow (or `gh workflow run release.yml -f version=0.5.1`): Windows installer and zip, Mac `.dmg`, Linux AppImage and `.deb`, published as release `v<version>`; `platforms=windows` (etc.) rebuilds only some | A GitHub repository |
 | Linux | `cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build cpp/build`; `sh cpp/package.sh` makes a `.deb` and an AppImage | gcc or clang, CMake, Ninja, JUCE's Linux packages |
 | Android | Projucer writes `cpp/Builds/Android` from `cpp/UndaeSonicae.jucer`, then `gradlew assembleRelease` | Android Studio (SDK, NDK, JDK) |
 
@@ -38,17 +32,7 @@ the command-line tools (`undae-render`, `undae-selftest`, `undae-plugtest`, …)
 Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS blocks it the first time. Open
 **System Settings › Privacy & Security** and click **Open Anyway** once.
 
-### Web edition
-
-| Target | Command | Needs |
-| --- | --- | --- |
-| Browser | `npm start`, then open http://localhost:5173 | Node 18+ |
-| Linux desktop (Electron) | `npm install`, then `npm run desktop`; `npm run dist:linux` makes an AppImage and a `.deb` | Node 18+ |
-| Android (Capacitor) | `npm install`, `npm run android:init` (once), `npm run android:apk` | Node 18+, JDK 17+, Android SDK |
-
-`app/` is plain ES modules with no build step. After changing it, run `npm run android:sync` before rebuilding the APK.
-
-## What's in it (native edition)
+## What's in it
 
 - **Rack**: channel rack and step sequencer, per-step velocity, swing, fill / Euclidean / shift / randomise, pattern
   lengths in beats, row views (steps, notes, waveform).
@@ -106,20 +90,17 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
 - Plug-in latency and the pitch correction's latency are not compensated yet, so such a track sits slightly late.
 - Audio to MIDI is reliable for one note at a time (voice, bass, lead); chord mode is best-effort.
 - One tempo and one time signature per project.
-- The web edition lacks the newer native features (most built-in effects, wavetables, granular and zones, the slicer,
-  the arpeggiator). It opens projects that use them, but may drop those settings when it saves.
 
 ## Layout
 
 ```
-cpp/                 native edition (see cpp/README.md)
+cpp/                 the app (see cpp/README.md)
   src/engine/        sound engine, project model, plug-in host client
   src/app/           the app's window and views
   src/pluginhost/    undae-pluginhost: AU / VST3 / VST2 host (macOS)
   src/render/        command-line tools: render, compare, self-test, plug-in test
 native/              plug-in hosts for Linux (host.c: CLAP, VST3) and Windows (win/vsthost.c: VST2, VST3), PROTOCOL.md
-app/                 web edition (index.html, css/, js/audio, js/ui)
-desktop/, android/   Electron and Capacitor shells for the web edition
+art/                 logo sources, the app icons and the wordmark (cutout.py makes the PNGs)
 .github/workflows/   the macOS test build and the release build on GitHub Actions
 installer/           Windows installer script (Inno Setup) and the release notes
 HANDOVER.md          detailed working notes: state, plans, platform specifics
@@ -128,4 +109,4 @@ HANDOVER.md          detailed working notes: state, plans, platform specifics
 ## License
 
 JUCE is dual-licensed: AGPLv3, or the JUCE 8 licence (a free "Starter" tier below a revenue limit, paid above). Building
-and using it yourself is fine either way; pick one before distributing the native edition.
+and using it yourself is fine either way; pick one before distributing the app.

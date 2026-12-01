@@ -10,7 +10,7 @@
       <FILE id="Keys01" name="Keys.h" compile="0" resource="0" file="src/app/Keys.h"/>
       <FILE id="Cards1" name="Cards.h" compile="0" resource="0" file="src/app/Cards.h"/>
       <FILE id="AtSh01" name="AtomicShared.h" compile="0" resource="0" file="src/engine/AtomicShared.h"/>
-      <FILE id="Wmark1" name="wordmark.png" compile="0" resource="1" file="../app/img/wordmark.png"/>
+      <FILE id="Wmark1" name="wordmark.png" compile="0" resource="1" file="../art/wordmark.png"/>
       <FILE id="c2e976" name="AppMain.cpp" compile="1" resource="0" file="src/app/AppMain.cpp"/>
       <FILE id="4b5a81" name="DesignView.h" compile="0" resource="0" file="src/app/DesignView.h"/>
       <FILE id="3373b2" name="Doc.cpp" compile="1" resource="0" file="src/app/Doc.cpp"/>

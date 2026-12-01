@@ -678,7 +678,7 @@ private:
 
     int logoW() const { if (!logo.isValid()) return 0; const float h = CTL() * (narrow ? 1.35f : 1.75f); return (int)(logo.getWidth() * h / logo.getHeight()); }
     void buildTopBar() {
-        for (auto f : { juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory().getChildFile("wordmark.png"), juce::File::getCurrentWorkingDirectory().getChildFile("app/img/wordmark.png"), juce::File::getCurrentWorkingDirectory().getChildFile("../app/img/wordmark.png") })
+        for (auto f : { juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory().getChildFile("wordmark.png"), juce::File::getCurrentWorkingDirectory().getChildFile("art/wordmark.png"), juce::File::getCurrentWorkingDirectory().getChildFile("../art/wordmark.png") })
             if (f.existsAsFile()) { logo = juce::ImageFileFormat::loadFrom(f); break; }
 #if __has_include("BinaryData.h")
         if (!logo.isValid()) logo = juce::ImageCache::getFromMemory(BinaryData::wordmark_png, BinaryData::wordmark_pngSize);
