@@ -15,6 +15,13 @@ own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Project
   open at the time.
 - **Smoother playback while editing**: old copies of the project are now freed outside the audio thread. Before, a knob
   or clip drag could cause small dropouts.
+- **Experimental instruments** (Rack › + Channel › Experimental instruments): Attractor (chaos oscillators), Resonator
+  (bowed, blown and struck physical models), Partials (additive resynthesis of any sound), Image synth (play pictures;
+  draw on them or drop one in), Goo drums (drums blended by a stirred fluid), Handheld chip and FM chip (two classic
+  console sound chips, emulated as the chips compute).
+- **Grow** (synth page): eight mutated branches of the patch to try, or breed patches towards a sound you choose.
+- **Ten experimental effects**: tape mangler, twin shifter, grain plotter, drone mesh, band destroyer, spectral shaper,
+  pitch delay trio, spectral bands, shifter echo and band grains, under Experimental & glitch in + Add effect.
 
 ## What's new in 0.5.2
 

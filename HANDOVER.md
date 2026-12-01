@@ -1371,3 +1371,20 @@ file, Link mode with a hardware controller, the analog effects by ear, the cross
   starts sharing at launch when `shareOn` and stops it on quit. Turning it off stops listening; open connections run on.
 - Test without the GUI: `undae-plugtest --share 47800 123456` on one side, `undae-plugtest --server <ip> 123456 [name]`
   on the other (default Surge XT; an effect gets a 220 Hz tone, an instrument a note).
+
+### Experimental instruments and effects (2026-11-30 / 12-01)
+The owner listed plug-ins whose techniques they wanted; all were built as original built-ins (own names, no copied
+names, designs or presets):
+- Effects (Effects.cpp, category "Experimental & glitch"): `mangle` Tape mangler, `twinshift` Twin shifter, `grainpath`
+  Grain plotter, `dronemesh` Drone mesh, `banddestroy` Band destroyer, `specshape` Spectral shaper, `pdelay3` Pitch delay
+  trio, `specbands` Spectral bands, `shiftecho` Shifter echo, `bandgrains` Band grains. `StftEffect` is a reusable
+  2048/512 frame engine for spectral effects; `HilbertPair` a reusable frequency shifter.
+- Instruments: channel type `engine` with `Channel::inst` (an FxSlot: type + values, saved as "inst"); the list is
+  `instSpecs()` in Doc.cpp ('#' entries start a card), the voices are in engine/Instruments.cpp (`chaos`, `model`,
+  `chip`, `fm`, `partials`, `image`, `goo`). Data an instrument needs (analysed partials, decoded pictures) is prepared
+  on the message thread by `prepareEngineData` from Engine::update and looked up by voices with try_lock.
+- Grow (app/Grow.h): synth genes, mutate, crossover, fingerprint and a genetic search towards a sound; a card on the
+  synth page.
+- Note: the Biquad's Q is Web Audio's (in dB for low / high-pass): Butterworth is -3.0103, not 0.7071.
+Not yet heard by the owner; the self-test checks each one renders, sounds at the right pitch where that applies, and runs
+in real time.

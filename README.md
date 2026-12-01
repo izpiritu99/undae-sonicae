@@ -1,7 +1,7 @@
 # Undae Sonicae
 
-A pattern-based DAW: a step-sequencer rack, piano roll, song arranger and mixer, with its own synth, sampler and more
-than forty built-in effects, plus VST2, VST3 and Audio Unit plug-ins on the desktop. It runs on Windows, macOS, Linux and
+A pattern-based DAW: a step-sequencer rack, piano roll, song arranger and mixer, with its own synth, sampler, seven
+experimental instruments and about sixty built-in effects, plus VST2, VST3 and Audio Unit plug-ins on the desktop. It runs on Windows, macOS, Linux and
 Android from one C++ / JUCE code base (`cpp/`), and every platform opens the same project files (`.undae.json`).
 
 The original web edition (JavaScript and Web Audio, with Electron and Capacitor shells) was removed on 2026-11-30; it
@@ -58,11 +58,24 @@ Opening a Mac build on another Mac: it is signed ad hoc, not notarised, so macOS
   transient shaper, de-esser, saturator, distortion, amp, lo-fi, bitcrush, reverb, Vault (FDN) reverb, IR reverb,
   delays (plain, tempo, multi-tap), chorus, ensemble, phaser, flanger, rotary speaker, auto-pan, trance gate, ring mod,
   frequency shifter, pitch shifter, pitch correction, doubler, vocoder, glitch, scratch, spectral gate, sub enhancer,
-  stereo width, utility, test tone, and meters (spectrum, scope, tuner, LUFS, true peak).
+()=>`  stereo width, utility, test tone, and meters (spectrum, scope, tuner, LUFS, true peak).
+- **Experimental & glitch effects**: tape mangler (a deliberately broken tape machine), twin shifter (two pitch or
+  through-zero frequency shifters, double tracking to spectral mangling), grain plotter (granular players following drawn
+  paths), drone mesh (frequency shifter and ladder filter in feedback, reverb, a 3D morph), band destroyer (two stacked
+  distortions in each of four bands), spectral shaper (phase vocoder: blur, freeze, pitch, cross with another bus), pitch
+  delay trio, spectral bands (per-band spectral delays), shifter echo (a frequency shifter inside a delay's feedback)
+  and band grains (multiband granular clouds).`
 - **Instruments**: a synth with three oscillators, wavetables, physical models (plucked string, struck bar / glass /
   bell), filters, envelopes, LFOs and a mod matrix, and 40+ original presets; a sampler with granular mode, multi-sample
   zones (round robin), a beat slicer and choke groups; an arpeggiator / step sequencer and a MIDI transformer (key
-  range for splits, transpose, velocity curve) on any instrument.
+()=>`  range for splits, transpose, velocity curve) on any instrument. Grow makes eight mutated branches of a synth patch,
+  or breeds patches towards a sound you choose.
+- **Experimental instruments** (Rack › + Channel): Attractor (chaotic oscillators: Rossler, Lorenz, a driven Duffing
+  spring, with AM / FM), Resonator (bowed string, blown pipe and struck metal models with a body and filter), Partials
+  (additive resynthesis of any sound, each partial bent and placed in space), Image synth (pictures played as wavetables,
+  spectra or raw data; draw on them or drop one in), Goo drums (drum sounds blended by a stirred fluid), Handheld chip
+  (the sound chip of a 1989 handheld console, at register level) and FM chip (a 16-bit console's four-operator FM chip,
+  computed as the chip does).`
 - **Plug-ins**: VST2 and VST3 on Windows and Linux, Audio Units, VST3 and VST2 on macOS (see Known limits), from the
   standard folders and any you add in Settings › Plug-ins. Each runs in a separate host process, so a crashing plug-in
   cannot take a song down. Settings › Plug-ins › “Share this computer's plug-ins” (Windows, Linux, macOS) lets the
