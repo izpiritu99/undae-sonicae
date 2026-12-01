@@ -78,7 +78,7 @@ private:
             Btn led{ {}, Btn::Text }, solo{ "S", Btn::Mini }, busB{ "M", Btn::BusNo }, name, rollB{ {}, Btn::Mini, "roll" }, moreB{ u8("⋯"), Btn::Mini };
             Knob pan{ "Pan", -1, 1, 0 }, vol{ "Vol", 0, 1.25, 0.8 };
             Head() { for (juce::Component* c : std::initializer_list<juce::Component*>{ &led, &solo, &busB, &pan, &vol, &name, &rollB, &moreB }) addAndMakeVisible(c);
-                pan.sized(Knob::Xs); vol.sized(Knob::Xs); pan.showCaption = vol.showCaption = false; led.setTooltip("Mute"); solo.setTooltip("Solo"); rollB.setTooltip("Open in piano roll"); moreB.setTooltip("Channel options");
+                pan.sized(Knob::Xs); vol.sized(Knob::Xs).gainTaper(); pan.showCaption = vol.showCaption = false; led.setTooltip("Mute"); solo.setTooltip("Solo"); rollB.setTooltip("Open in piano roll"); moreB.setTooltip("Channel options");
                 busB.setTooltip("Mixer bus this channel plays through - click to choose, scroll to step");
                 name.setTooltip("Click: select - Ctrl+click: select several - double-click: edit instrument - right-click: more - drop a sound here to replace it");
                 setInterceptsMouseClicks(false, true); }   // the gaps between the controls belong to the rows (the column's resize grip)

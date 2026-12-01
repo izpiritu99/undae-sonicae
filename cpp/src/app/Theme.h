@@ -534,6 +534,10 @@ public:
     }
     ~Knob() override { setLink({}); }
     Knob& sized(Size z) { size = z; return *this; }
+    // a volume control: the travel follows loudness (the level is the position cubed, so the top of the dial is 0 dB and
+    // -15 dB sits near the middle, not in the last fifth), shown in dB
+    Knob& gainTaper() { s.setSkewFactor(1.0 / 3.0); fmt = [](double v) { return gainDb(v); }; return *this; }
+    static juce::String gainDb(double v) { return v <= 0.0005 ? juce::String(u8("−∞ dB")) : juce::String(20 * std::log10(v), 1) + " dB"; }
     void setLink(const std::string& l) {
         if (!link.empty()) { auto& v = linkedKnobs()[link]; v.erase(std::remove_if(v.begin(), v.end(), [this](auto& p) { return p.getComponent() == this || !p; }), v.end()); }
         link = l; if (!link.empty()) linkedKnobs()[link].push_back(this);

@@ -166,7 +166,7 @@ private:
             inB.setTooltip("Audio input (microphone / line in) for this bus"); armB.setTooltip("Arm for recording: with Rec on, playing in SONG mode records this input onto the song timeline"); monB.setTooltip("Monitor: hear the input through this bus");
             toM.setTooltip("Link to the master bus. Switch off to hear this bus only through its sends."); addSend.setTooltip("Add a send to another bus"); name.setTooltip("Bus options: rename, move, presets, delete (or right-click the strip)");
             armB.onCol = BAD; armB.onText = juce::Colours::white; toM.onCol = ACCENT; toM.onText = ONACC;
-            fader.setRange(0, 1.25, 0.005); fader.setDoubleClickReturnValue(true, 1.0); fader.setPopupMenuEnabled(false); fader.addMouseListener(this, false);
+            fader.setRange(0, 1.25, 0.0001); fader.setSkewFactor(1.0 / 3.0);   /* travel follows loudness: the level is the position cubed */ fader.setDoubleClickReturnValue(true, 1.0); fader.setPopupMenuEnabled(false); fader.addMouseListener(this, false);
         }
         juce::Rectangle<int> scopeR, ledsR, meterR, dbR;
         // Lays out the strip for a height; returns the height it needs. In a short deck the fader gives way first (down to
@@ -373,7 +373,7 @@ private:
                 s->addSend.onClick = [this, id, s] { sendMenu(id, &s->addSend); };
                 for (auto& sd : b.sends) {
                     s->sendTo.push_back(sd.to);   // for the cable drawn to that bus
-                    auto* k = s->sends.add(new Knob(u8("→ ") + doc.busLabel(sd.to), 0, 1.25, 0.5)); k->sized(Knob::Xs); k->fmt = [](double v) { return juce::String(juce::roundToInt(v * 100)) + "%"; }; k->set(sd.amt);
+                    auto* k = s->sends.add(new Knob(u8("→ ") + doc.busLabel(sd.to), 0, 1.25, 0.5)); k->sized(Knob::Xs).gainTaper(); k->set(sd.amt);
                     const auto to = sd.to; juce::String tn; if (auto* t = doc.bus(to)) tn = juce::String(t->name);
                     k->s.setTooltip("Send to " + tn + " - right-click to remove");
                     k->onChange = [this, id, to](double v) { if (auto* x = doc.bus(id)) for (auto& q : x->sends) if (q.to == to) q.amt = v; doc.live(); }; k->onDone = [this] { doc.commit(); };

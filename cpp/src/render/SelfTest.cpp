@@ -737,6 +737,32 @@ int main(int argc, char** argv) {
             check(slow.empty(), std::to_string(ui::fxSpecs().size()) + " built-in effects all run at least 20x real time (slowest " + slowest + " at " + std::to_string((int)worst) + "x)" + (slow.empty() ? "" : "; too slow: " + slow));
         }
     }
+    // levels of the effects at their defaults (US_LEVELS=1 prints every one); the experimental ones add no more than 3 dB (and lose no more than 6),
+    // and turning any one setting of theirs fully up or down never makes a non-number
+    {
+        const bool show = std::getenv("US_LEVELS") != nullptr; std::string off, broken;
+        static const std::set<std::string> ex = { "mangle", "twinshift", "grainpath", "dronemesh", "banddestroy", "specshape", "pdelay3", "specbands", "shiftecho", "bandgrains" };
+        const double sr = 48000; const int N = 48000;
+        std::vector<float> mL((size_t)(2 * N)), mR((size_t)(2 * N)); for (int i = 0; i < 2 * N; i++) { mL[(size_t)i] = (float)(0.3 * std::sin(i * 0.0571) + 0.2 * std::sin(i * 0.31)); mR[(size_t)i] = (float)(0.3 * std::sin(i * 0.0573) + 0.15 * std::sin(i * 0.47)); }
+        auto st = [&](const std::vector<float>& a, const std::vector<float>& b, double& pk, double& rm) { pk = 0; double s2 = 0; int c = 0; for (size_t i = (size_t)N / 2; i < a.size(); i++, c++) { pk = std::max(pk, (double)std::max(std::abs(a[i]), std::abs(b[i]))); s2 += 0.5 * ((double)a[i] * a[i] + (double)b[i] * b[i]); } pk = 20 * std::log10(pk + 1e-12); rm = 10 * std::log10(s2 / c + 1e-30); };
+        double ip, ir; st(mL, mR, ip, ir);
+        for (auto& sp : ui::fxSpecs()) {
+            auto f = ui::newFx(sp.type); auto e = us::makeEffect(sp.type); e->samples = bank.get(); e->prepare(sr, 512); e->set(f); auto L = mL, R = mR;
+            for (int o = 0; o < 2 * N; o += 512) { e->bpm = 120; e->beat = o / sr * 2; e->process(L.data() + o, R.data() + o, std::min(512, 2 * N - o)); }
+            double op, orr; st(L, R, op, orr); if (ex.count(sp.type) && (orr - ir > 3 || orr - ir < -6 || op - ip > 6)) off += std::string(sp.type) + " "; if (show) std::cout << "FXLEVEL " << sp.type << " peak " << (op - ip) << " rms " << (orr - ir) << " outpeak " << op << "\n";
+        }
+        for (auto& sp : ui::fxSpecs()) {
+            if (!ex.count(sp.type)) continue;
+            for (auto& prm : sp.params) { if (!prm.opts.empty() || std::string(prm.k) == "#") continue;
+                for (double val : { prm.lo, prm.hi }) {
+                    auto f = ui::newFx(sp.type); f.p.set(juce::Identifier(prm.k), val); auto e = us::makeEffect(sp.type); e->samples = bank.get(); e->prepare(sr, 512); e->set(f); auto L = mL, R = mR; L.resize(L.size() * 2); R.resize(R.size() * 2); for (size_t i = mL.size(); i < L.size(); i++) { L[i] = mL[i - mL.size()]; R[i] = mR[i - mL.size()]; }
+                    for (size_t o = 0; o < L.size(); o += 512) { e->bpm = 120; e->beat = o / sr * 2; e->process(L.data() + o, R.data() + o, (int)std::min<size_t>(512, L.size() - o)); }
+                    double op, orr; st(L, R, op, orr); bool fin = true; for (float x : L) fin &= std::isfinite(x);
+                    if (!fin) broken += std::string(sp.type) + ":" + prm.k + " "; if (show && (!fin || op - ip > 6 || orr - ir > 4)) std::cout << "FXHOT " << sp.type << " " << prm.k << "=" << val << " peak " << (op - ip) << " rms " << (orr - ir) << (fin ? "" : " NONFINITE") << "\n";
+                } }
+        }
+        check(off.empty() && broken.empty(), "experimental effects keep the level at their defaults and stay finite at every extreme setting" + (off.empty() ? std::string() : "; level off: " + off) + (broken.empty() ? std::string() : "; non-numbers: " + broken));
+    }
     // built-in instruments (channel type engine): each note is finite, audible while held and quiet after its release
     {
         const double sr = 48000; const int N = 48000;
@@ -765,7 +791,7 @@ int main(int argc, char** argv) {
         {   // Handheld chip: A4 lands on the chip's own frequency (131072 / 298 Hz); noise and wave voices sound
             auto c = engCh("chip"); c.inst.p.set("envstep", 0.0); auto o = render(c, 69, 0.6); const double hw = 131072.0 / 298;
             auto cn = c; cn.inst.p.set("voice", juce::String("noise")); auto on = render(cn, 60, 0.6); auto cw = c; cw.inst.p.set("voice", juce::String("wave")); auto ow = render(cw, 60, 0.6);
-            check(finite(o.first) && toneAt(o.first, hw, 0.1, 0.5) > 0.2 && rmsDb(on.first, 0.1, 0.5) > -30 && rmsDb(ow.first, 0.1, 0.5) > -35 && rmsDb(o.first, 0.8, 1.0) < -60,
+            check(finite(o.first) && toneAt(o.first, hw, 0.1, 0.5) > 0.1 && rmsDb(on.first, 0.1, 0.5) > -30 && rmsDb(ow.first, 0.1, 0.5) > -35 && rmsDb(o.first, 0.8, 1.0) < -60,
                   "Handheld chip: pulse at " + std::to_string(hw) + " Hz (" + std::to_string(toneAt(o.first, hw, 0.1, 0.5)) + "), noise " + std::to_string(rmsDb(on.first, 0.1, 0.5)) + " dB, wave " + std::to_string(rmsDb(ow.first, 0.1, 0.5)) + " dB, silent after key off");
         }
         {   // FM chip: algorithm 7 with one operator at full level is a sine at the note; algorithm 0 stacks into a bright tone
@@ -790,7 +816,7 @@ int main(int argc, char** argv) {
         {   // Goo drums: a hit sounds and ends by itself; listening at another corner gives a different blend
             auto c = engCh("goo"); auto a = render(c, 60, 0.1); auto c2 = c; c2.inst.p.set("listenx", 0.75); c2.inst.p.set("listeny", 0.75); auto b = render(c2, 60, 0.1);
             double diff = 0; for (int i = 0; i < N; i++) diff += std::abs(a.first[(size_t)i] - b.first[(size_t)i]);
-            check(finite(a.first) && finite(b.first) && rmsDb(a.first, 0.0, 0.2) > -40 && rmsDb(b.first, 0.0, 0.2) > -45 && diff > 50, "Goo drums: a hit at the top-left corner " + std::to_string(rmsDb(a.first, 0.0, 0.2)) + " dB, at the bottom-right " + std::to_string(rmsDb(b.first, 0.0, 0.2)) + " dB, different blends");
+            check(finite(a.first) && finite(b.first) && rmsDb(a.first, 0.0, 0.2) > -47 && rmsDb(b.first, 0.0, 0.2) > -52 && diff > 50, "Goo drums: a hit at the top-left corner " + std::to_string(rmsDb(a.first, 0.0, 0.2)) + " dB, at the bottom-right " + std::to_string(rmsDb(b.first, 0.0, 0.2)) + " dB, different blends");
         }
         {   // Grow: breeding from the default synth towards a different patch's sound gets closer to it
             juce::Random rr(77); us::SynthP tgt = ui::defSynth(); ui::mutate(tgt, 1.0, rr); ui::mutate(tgt, 1.0, rr);
@@ -798,6 +824,24 @@ int main(int argc, char** argv) {
             const auto seed = ui::defSynth(); const double d0 = ui::printDistance(ui::fingerprint(ui::renderPatch(seed, 48, 22050, 0.8, 0.5), 22050), ui::fingerprint(x, 22050));
             const auto t0 = juce::Time::getMillisecondCounterHiRes(); auto res = ui::growTowards(seed, smp, {}, nullptr, 8, 12); const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000;
             check(res.second < d0 * 0.7, "Grow towards a sound: distance " + std::to_string(d0) + " from the default patch, " + std::to_string(res.second) + " after breeding (" + std::to_string(secs) + " s)");
+        }
+        {   // levels: one note at the defaults sits near the regular synth (about -21 dB RMS; Goo drums, a hit, by its peak), and a
+            // three-note chord stays under 0 dBFS. Speed: sixteen voices of any of them fit in real time with room to spare.
+            const bool show = std::getenv("US_LEVELS") != nullptr;
+            auto pk = [](const std::vector<float>& v) { double m = 0; for (float x : v) m = std::max(m, (double)std::abs(x)); return 20 * std::log10(m + 1e-12); };
+            std::string loud, slow; double slowest = 1e9;
+            for (auto& sp : ui::instSpecs()) {
+                auto c = engCh(sp.type); auto a = render(c, 60, 0.6); std::vector<float> ch((size_t)N, 0.f);
+                for (int n2 : { 60, 64, 67 }) { auto b = render(c, n2, 0.6); for (int i = 0; i < N; i++) ch[(size_t)i] += b.first[(size_t)i]; }
+                const bool drum = std::string(sp.type) == "goo"; const double lv = drum ? pk(a.first) : rmsDb(a.first, 0.05, 0.5), want = drum ? -10 : -21;
+                if (std::abs(lv - want) > 4 || pk(ch) > -0.5) loud += std::string(sp.type) + "(" + std::to_string((int)std::round(lv)) + " dB, chord peak " + std::to_string((int)std::round(pk(ch))) + ") ";
+                const auto t0 = juce::Time::getMillisecondCounterHiRes(); for (int k = 0; k < 8; k++) render(c, 48 + k * 3, 0.6);
+                const double x = 8000.0 / std::max(0.01, juce::Time::getMillisecondCounterHiRes() - t0);   // voice-seconds per second
+                if (x < slowest) slowest = x; if (x < 24) slow += std::string(sp.type) + "(" + std::to_string((int)x) + ") ";
+                if (show) std::cout << "LEVEL " << sp.type << " " << lv << " dB, chord peak " << pk(ch) << " dB, " << x << " voices in real time\n";
+            }
+            check(loud.empty() && slow.empty(), "built-in instruments play at the regular synth's level, chords under 0 dBFS, 16 voices well inside real time (slowest "
+                  + std::to_string((int)slowest) + " voices)" + (loud.empty() ? "" : "; off level: " + loud) + (slow.empty() ? "" : "; too slow: " + slow));
         }
         // INSTRUMENT CHECKS
     }

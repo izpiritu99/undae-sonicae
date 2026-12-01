@@ -22,6 +22,14 @@ own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Project
 - **Grow** (synth page): eight mutated branches of the patch to try, or breed patches towards a sound you choose.
 - **Ten experimental effects**: tape mangler, twin shifter, grain plotter, drone mesh, band destroyer, spectral shaper,
   pitch delay trio, spectral bands, shifter echo and band grains, under Experimental & glitch in + Add effect.
+- **Volume controls follow loudness**: channel volume, mixer faders, sends and instrument Level now change evenly in dB
+  across their travel and show dB, so -15 dB sits near the middle instead of in the last fifth. Saved levels are
+  unchanged.
+- **Even levels**: every experimental instrument now plays at about the regular synth's level, so chords no longer clip
+  or push the master limiter. The band destroyer matches each band's level before and after its distortion, so its
+  shapes and Drive change the character, not the loudness.
+- **No more missing notes**: Partials is about six times lighter and Image synth twice as light, so chords no longer
+  overload the audio. An Image synth note played while a picture was being stored now sounds instead of staying silent.
 
 ## What's new in 0.5.2
 

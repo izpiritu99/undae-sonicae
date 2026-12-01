@@ -50,6 +50,7 @@ public:
         gain = std::pow(clampd(vel, 0, 1), 1.0 + p.num("vel", 0.6)) * p.num("gain", 0.7); bendBase = o.bend; bend.v = o.bend; relAt = dur >= 0 ? t + dur : 1e30; pan = o.pan; velocity = vel;
     }
     bool stereo() const override { return true; }
+    void trim(double k) { gain *= k; }   // each instrument's own make-up, so all of them sit at about the regular synth's level
     void release(double t) override { relAt = std::min(relAt, t); released = true; }
     void kill(double t) override { relAt = std::min(relAt, t); env.r = 0.01; released = true; if (own && killedAt < 0) killedAt = std::max(t, t0); }
     void slide(int to, double t, double d) override { bend.glide(bendBase + (to - note) * 100.0, t, d); }
@@ -390,30 +391,51 @@ std::string imgKey(const std::string& b64, int which) { return std::to_string(st
 // each partial gets its own place in the stereo field, slowly circling at Orbit speed. Speed plays the analysis faster or
 // slower; Sustain freezes it at a point while the key is held. Without a sound it starts from a sawtooth's partials.
 class PartialsVoice : public EngineVoice {
-    std::shared_ptr<const Partials> P; int K = 48; double speed = 1, susAt = 0.3, stretch = 0, shift = 0, oddEven = 0, tilt = 0, fmAmt = 0, fmRatio = 2, spread = 0.7, orbit = 0.2;
-    double ph[Partials::K] = {}, pan0[Partials::K] = {}, gainK[Partials::K] = {}, fmPh = 0, orbPh = 0, pos = 0;
+    std::shared_ptr<const Partials> P; std::string smp; int K = 48, ctl = 0, tries = 0; double speed = 1, susAt = 0.3, stretch = 0, shift = 0, oddEven = 0, tilt = 0, fmAmt = 0, fmRatio = 2, spread = 0.7, orbit = 0.2;
+    double ph[Partials::K] = {}, pan0[Partials::K] = {}, gainK[Partials::K] = {}, rat[Partials::K] = {}, fmPh = 0, orbPh = 0, pos = 0;
+    // worked out every 32 samples (the analysis moves in 10 ms frames, the orbit slowly): each partial's step and its
+    // level in each ear, gliding from the last values so nothing steps
+    float inc[Partials::K] = {}, gl[Partials::K] = {}, gr[Partials::K] = {}, dgl[Partials::K] = {}, dgr[Partials::K] = {}, fmw[Partials::K] = {};
+    void setup() {
+        for (int k = 0; k < K; k++) { rat[k] = std::pow((double)P->ratio[(size_t)k], 1 + stretch * 0.25); fmw[k] = (float)(0.05 * (k + 1) / K * 4); }
+    }
 public:
     PartialsVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o) : EngineVoice(p, n, vel, t, dur, o) {
-        const auto smp = p.str("sample", ""); if (!smp.empty()) P = lookup(store().partials, smp); if (!P) { static std::shared_ptr<const Partials> saw = sawPartials(); P = saw; }
+        smp = p.str("sample", ""); if (!smp.empty()) P = lookup(store().partials, smp);
         K = juce::jlimit(1, Partials::K, (int)std::lround(p.num("count", 48))); speed = p.num("speed", 1); susAt = p.num("sus", 0.3); stretch = p.num("stretch", 0); shift = p.num("shift", 0);
         oddEven = p.num("oddeven", 0); tilt = p.num("tilt", 0); fmAmt = p.num("fm", 0); fmRatio = p.num("fmratio", 2); spread = p.num("spread", 0.7); orbit = p.num("orbit", 0.2);
         Rng& r = globalRng(); for (int k = 0; k < K; k++) { ph[k] = r.next(); pan0[k] = (k % 2 ? 1 : -1) * (0.3 + 0.7 * r.next());
             const double oe = (k % 2 == 0) ? 1 + std::min(0.0, oddEven) : 1 - std::max(0.0, oddEven);   // k even = odd harmonic (1st, 3rd...)
             gainK[k] = oe * dbToGain(tilt * std::log2(k + 1.0)); }
+        if (smp.empty() || P) { if (!P) { static std::shared_ptr<const Partials> saw = sawPartials(); P = saw; } setup(); }
     }
 protected:
     void tick(double f, double, double age, double sr, double& l, double& r) override {
+        if (!P) {   // the sound's analysis was busy being stored: look again (for up to half a second, then a plain sawtooth)
+            if (++tries % 256 == 1) P = lookup(store().partials, smp);
+            if (!P && tries > (int)(sr * 0.5)) { static std::shared_ptr<const Partials> saw = sawPartials(); P = saw; }
+            if (!P) { l = r = 0; return; } setup();
+        }
         const int frames = P->frames; const double stopAt = susAt * (frames - 1); const bool held = t0 + age < relAt;
         pos = std::min((double)frames - 1, pos + speed / (P->frameSec * sr)); if (held && pos > stopAt) pos = stopAt;   // Sustain: the analysis waits there while the key is down
-        const int f0 = (int)pos; const int f1 = std::min(frames - 1, f0 + 1); const double fr = pos - f0;
-        fmPh += f * fmRatio / sr; const double fm = fmAmt > 0 ? fmAmt * fsin(fmPh) : 0; orbPh += orbit / sr;
-        double yl = 0, yr = 0;
+        if (ctl-- <= 0) {
+            ctl = 31; const int f0 = (int)pos; const int f1 = std::min(frames - 1, f0 + 1); const double fr = pos - f0; orbPh += orbit * 32 / sr;
+            for (int k = 0; k < K; k++) {
+                const double hz = f * rat[k] + shift; double a = 0;
+                if (hz > 0 && hz < sr * 0.45) a = (P->amp[(size_t)f0 * Partials::K + k] * (1 - fr) + P->amp[(size_t)f1 * Partials::K + k] * fr) * gainK[k];
+                inc[k] = (float)(std::max(0.0, hz) / sr);
+                const double pn = juce::jlimit(-1.0, 1.0, pan0[k] * spread * std::cos(2 * PI * (orbPh + k * 0.137))), ang = (pn + 1) * PI / 4;
+                const float tl = (float)(a * std::cos(ang)), tr = (float)(a * std::sin(ang)); dgl[k] = (tl - gl[k]) / 32; dgr[k] = (tr - gr[k]) / 32;
+            }
+        }
+        fmPh += f * fmRatio / sr; const double fm = fmAmt > 0 ? fmAmt * fsin(fmPh) : 0;
+        double yl = 0, yr = 0; const float* T = sineTab().data();
         for (int k = 0; k < K; k++) {
-            const double ratio = std::pow((double)P->ratio[(size_t)k], 1 + stretch * 0.25), hz = f * ratio + shift; if (hz <= 0 || hz > sr * 0.45) continue;
-            const double a = (P->amp[(size_t)f0 * Partials::K + k] * (1 - fr) + P->amp[(size_t)f1 * Partials::K + k] * fr) * gainK[k]; if (a < 1e-6) { ph[k] += hz / sr; continue; }
-            ph[k] += hz * (1 + fm * 0.05 * (k + 1) / K * 4) / sr; const double s = fsin(ph[k]) * a;
-            const double pn = juce::jlimit(-1.0, 1.0, pan0[k] * spread * std::cos(2 * PI * (orbPh + k * 0.137))), ang = (pn + 1) * PI / 4;
-            yl += s * std::cos(ang); yr += s * std::sin(ang);
+            gl[k] += dgl[k]; gr[k] += dgr[k];
+            double& p = ph[k]; p += inc[k] * (1 + fm * fmw[k]); if (p >= 1 || p < 0) p -= std::floor(p);
+            if (gl[k] == 0 && gr[k] == 0) continue;
+            const double x = p * 4096; const int i = (int)x; const double s = T[i] + (T[i + 1] - T[i]) * (x - i);
+            yl += s * gl[k]; yr += s * gr[k];
         }
         l = yl * 1.4; r = yr * 1.4;
     }
@@ -426,7 +448,7 @@ protected:
 // data (the pixels straight out as samples: harsh). The third wave can frequency-modulate both; A x B ring modulation,
 // drive and bit crushing push it further, then a filter.
 class ImageVoice : public EngineVoice {
-    std::shared_ptr<const Image> A, B; int modeA = 0, modeB = 1, waveC = 0; double scanA = 0, scanB = 0, speedA = 0.2, speedB = 0.1, lvlA = 0.7, lvlB = 0.4, lvlC = 0.2, pitchB = 0, pitchC = 0, fm = 0, ring = 0, drive = 0.3, crush = 0, cut = 9000, res = 0.2, fenv = 0.2;
+    std::shared_ptr<const Image> A, B; std::string keyA, keyB; int tries = 0; double mulB = 1, mulC = 0.5; int modeA = 0, modeB = 1, waveC = 0; double scanA = 0, scanB = 0, speedA = 0.2, speedB = 0.1, lvlA = 0.7, lvlB = 0.4, lvlC = 0.2, pitchB = 0, pitchC = 0, fm = 0, ring = 0, drive = 0.3, crush = 0, cut = 9000, res = 0.2, fenv = 0.2;
     double phA = 0, phB = 0, phC = 0, posA = 0, posB = 0, rawA = 0, rawB = 0; Svf fl, fr; DcBlock dl; Rng rng{ 0x1A9E };
     double play(const Image& im, int mode, double& ph, double& raw, double hz, double scan, double sr, double pm) {
         if (mode == 2) {   // raw data: the pixels in reading order, at a rate that follows the note
@@ -440,28 +462,34 @@ class ImageVoice : public EngineVoice {
             const double a = at(r0, c0) + (at(r0, c1) - at(r0, c0)) * cf, b = at(r1, c0) + (at(r1, c1) - at(r1, c0)) * cf; return (a + (b - a) * rf) * 2 - 1;
         }
         // spectrum: column = moment, row = harmonic (top row the highest)
+        // sin(n x) for every harmonic n from one sine and cosine: sin((n+1)x) = 2 cos(x) sin(n x) - sin((n-1)x)
         const int col = juce::jlimit(0, Image::W - 1, (int)(scan * (Image::W - 1))); double y = 0, norm = 0;
-        for (int h = 0; h < Image::H; h++) { const double a = im.px[(size_t)(Image::H - 1 - h) * Image::W + col]; if (a < 0.02 || hz * (h + 1) > sr * 0.45) continue; y += a * fsin((ph + pm) * (h + 1)); norm += a; }
+        const int top = std::min(Image::H, (int)(sr * 0.45 / std::max(1.0, hz))); const double x = 2 * PI * (ph + pm), c2 = 2 * std::cos(x); double sPrev = 0, sCur = std::sin(x);
+        for (int h = 0; h < top; h++) { const double a = im.px[(size_t)(Image::H - 1 - h) * Image::W + col]; if (a >= 0.02) { y += a * sCur; norm += a; } const double sN = c2 * sCur - sPrev; sPrev = sCur; sCur = sN; }
         return norm > 0 ? y / std::sqrt(norm * 4 + 1) : 0;
     }
 public:
     ImageVoice(const FxSlot& p, int n, double vel, double t, double dur, const NoteOpts& o) : EngineVoice(p, n, vel, t, dur, o) {
-        A = lookup(store().images, imgKey(p.str("imgA", ""), 0)); B = lookup(store().images, imgKey(p.str("imgB", ""), 1));
+        keyA = imgKey(p.str("imgA", ""), 0); keyB = imgKey(p.str("imgB", ""), 1); A = lookup(store().images, keyA); B = lookup(store().images, keyB);
         modeA = pickOpt(p, "modeA", { "wavetable", "spectrum", "raw" }); modeB = pickOpt(p, "modeB", { "spectrum", "wavetable", "raw" }); modeB = modeB == 0 ? 1 : modeB == 1 ? 0 : 2;
         waveC = pickOpt(p, "waveC", { "sine", "saw", "square", "noise" });
         scanA = p.num("scanA", 0); scanB = p.num("scanB", 0); speedA = p.num("speedA", 0.2); speedB = p.num("speedB", 0.1); lvlA = p.num("lvlA", 0.7); lvlB = p.num("lvlB", 0.4); lvlC = p.num("lvlC", 0.2);
-        pitchB = p.num("pitchB", 0); pitchC = p.num("pitchC", -12); fm = p.num("fm", 0); ring = p.num("ring", 0); drive = p.num("drive", 0.3); crush = p.num("crush", 0); cut = p.num("cut", 9000); res = p.num("res", 0.2); fenv = p.num("fenv", 0.2);
+        pitchB = p.num("pitchB", 0); pitchC = p.num("pitchC", -12); fm = p.num("fm", 0); ring = p.num("ring", 0); drive = p.num("drive", 0.3); crush = p.num("crush", 0); cut = p.num("cut", 9000); res = p.num("res", 0.2);        fenv = p.num("fenv", 0.2);
+        mulB = std::exp2(pitchB / 12); mulC = std::exp2(pitchC / 12);
     }
 protected:
     void tick(double f, double e, double age, double sr, double& l, double& r) override {
-        if (!A || !B) { l = r = 0; return; }   // the pictures are still being prepared
+        if (!A || !B) {   // the pictures were busy being stored (a drawing stroke): look again every few milliseconds
+            if (++tries % 128 == 1) { if (!A) A = lookup(store().images, keyA); if (!B) B = lookup(store().images, keyB); }
+            if (!A || !B) { l = r = 0; return; }
+        }
         (void)age; posA += speedA / sr; posB += speedB / sr;
         auto wrap = [](double v) { v -= std::floor(v); return v; };
         auto tri = [&](double v) { v = wrap(v); return v < 0.5 ? v * 2 : 2 - v * 2; };   // scanning goes there and back
-        phC += f * std::exp2(pitchC / 12) / sr; phC -= std::floor(phC);
+        phC += f * mulC / sr; phC -= std::floor(phC);
         const double c = waveC == 0 ? fsin(phC) : waveC == 1 ? 2 * phC - 1 : waveC == 2 ? (phC < 0.5 ? 1 : -1) : rng.bi();
         const double pm = fm * c * 0.5;
-        const double a = play(*A, modeA, phA, rawA, f, tri(scanA + posA), sr, pm), b = play(*B, modeB, phB, rawB, f * std::exp2(pitchB / 12), tri(scanB + posB), sr, pm);
+        const double a = play(*A, modeA, phA, rawA, f, tri(scanA + posA), sr, pm), b = play(*B, modeB, phB, rawB, f * mulB, tri(scanB + posB), sr, pm);
         double y = a * lvlA + b * lvlB + c * lvlC; if (ring > 0) y = y * (1 - ring) + a * b * ring * 2;
         if (drive > 0) y = std::tanh(y * (1 + drive * 9)) / std::tanh(1 + drive * 9) * (1 + drive);
         if (crush > 0) { const double st = std::pow(2.0, 12 - crush * 10); y = std::round(y * st) / st; }
@@ -587,16 +615,19 @@ protected:
 
 }   // namespace
 
+// Level trims, measured: one held note at the default settings sits near the regular synth's default (about -21 dB RMS,
+// -10 dB peak), so a chord of a few notes stays well clear of clipping and every instrument starts at the same loudness.
 std::unique_ptr<Voice> makeEngineVoice(const Channel& C, const SampleBank* bank, int note, double vel, double t, double dur, const NoteOpts& o, double sr) {
-    (void)bank; (void)sr; const auto& k = C.inst.type;
-    if (k == "chaos") return std::make_unique<ChaosVoice>(C.inst, note, vel, t, dur, o);
-    if (k == "model") return std::make_unique<ResonatorVoice>(C.inst, note, vel, t, dur, o, sr);
-    if (k == "chip") return std::make_unique<ChipVoice>(C.inst, note, vel, t, dur, o, sr);
-    if (k == "partials") return std::make_unique<PartialsVoice>(C.inst, note, vel, t, dur, o);
-    if (k == "image") return std::make_unique<ImageVoice>(C.inst, note, vel, t, dur, o);
-    if (k == "goo") return std::make_unique<GooVoice>(C, bank, note, vel, t, dur, o, sr);
-    if (k == "fm") return std::make_unique<FmChipVoice>(C.inst, note, vel, t, dur, o, sr);
-    return nullptr;
+    (void)bank; (void)sr; const auto& k = C.inst.type; std::unique_ptr<EngineVoice> v; double db = 0;
+    if (k == "chaos") { v = std::make_unique<ChaosVoice>(C.inst, note, vel, t, dur, o); db = -4; }
+    else if (k == "model") { v = std::make_unique<ResonatorVoice>(C.inst, note, vel, t, dur, o, sr); db = -8.5; }
+    else if (k == "chip") { v = std::make_unique<ChipVoice>(C.inst, note, vel, t, dur, o, sr); db = -6; }
+    else if (k == "partials") { v = std::make_unique<PartialsVoice>(C.inst, note, vel, t, dur, o); db = -9; }
+    else if (k == "image") { v = std::make_unique<ImageVoice>(C.inst, note, vel, t, dur, o); db = -9.5; }
+    else if (k == "goo") { v = std::make_unique<GooVoice>(C, bank, note, vel, t, dur, o, sr); db = -7; }
+    else if (k == "fm") { v = std::make_unique<FmChipVoice>(C.inst, note, vel, t, dur, o, sr); db = -7; }
+    if (v) v->trim(dbToGain(db));
+    return v;
 }
 
 }   // namespace us

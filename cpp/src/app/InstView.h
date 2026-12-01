@@ -50,7 +50,7 @@ public:
         nameB.setTooltip("Rename"); nameB.onClick = [this] { if (auto* c = doc.chan()) ask("Channel name", juce::String(c->name), [this](juce::String v) { if (auto* x = doc.chan(); x && v.isNotEmpty()) { x->name = v.toStdString(); doc.commit(); } }); };
         tag.setJustificationType(juce::Justification::centred); tag.setFont(font(FS * 0.8f));
         busBox.onChange = [this] { const int i = busBox.getSelectedItemIndex(); if (auto* c = doc.chan(); c && i >= 0 && i < (int)doc.p.buses.size()) { c->bus = doc.p.buses[(size_t)i].id; doc.commit(); } };
-        vol.sized(Knob::Xs); pan.sized(Knob::Xs);
+        vol.sized(Knob::Xs).gainTaper(); pan.sized(Knob::Xs);
         vol.onChange = [this](double v) { if (auto* c = doc.chan()) { c->vol = v; doc.live(); doc.autoWrite("ch:" + c->id + ":vol", v); } }; vol.onDone = [this] { doc.commit(); };
         pan.onChange = [this](double v) { if (auto* c = doc.chan()) { c->pan = v; doc.live(); doc.autoWrite("ch:" + c->id + ":pan", v); } }; pan.onDone = [this] { doc.commit(); };
         testB.sm = true; testB.onClick = [this] { if (auto* c = doc.chan()) { const int n = c->type == "synth" || c->type == "engine" ? 60 : c->root; doc.eng.noteOn(c->id, n, 0.85); juce::Timer::callAfterDelay(600, [this, id = c->id, n] { doc.eng.noteOff(id, n); }); } };
@@ -136,7 +136,7 @@ private:
                 else for (auto& x : q.opts) o.push_back({ juce::String(x), juce::String(x) });
                 auto* pk = G.pick(q.label, o, juce::String(c->inst.str(q.k, q.opts[0][0] == '@' ? "" : q.opts[0])), [this, I, k](const juce::String& v) { I().p.set(juce::Identifier(k), v); doc.commit(); }, q.opts[0] == "@samples" ? 220 : 150);
                 if (q.opts[0] == "@samples") pk->previewWith([this](const juce::String& v) { if (v.isNotEmpty()) doc.eng.previewSample(v.toStdString()); }); }
-            else G.knob(q.label, q.lo, q.hi, q.def, c->inst.num(q.k, q.def), live([I, k](double v) { I().p.set(juce::Identifier(k), v); }), done(), q.expo);
+            else { auto* kn = G.knob(q.label, q.lo, q.hi, q.def, c->inst.num(q.k, q.def), live([I, k](double v) { I().p.set(juce::Identifier(k), v); }), done(), q.expo); if (k == "gain") kn->gainTaper(); }
         }
     }
     // a 128 x 64 picture for the Image synth: draw on it (left button lighter, right button darker), drop an image file on

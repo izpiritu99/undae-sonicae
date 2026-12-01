@@ -1919,7 +1919,9 @@ public:
 // round while the highs are folded to pieces.
 class BandDestroyer : public Effect {
     struct LR4 { Biquad2 a, b; void set(double sr, double f, FilterType t) { a.setType(t); b.setType(t); a.set(sr, f, -3.0103, 0); b.set(sr, f, -3.0103, 0); }   /* Butterworth (Q is in dB here) */ void tick(float& l, float& r) { a.tick(l, r); b.tick(l, r); } };
-    LR4 lp[3], hp[3]; int alg[4][2] = {}; double drive[4] = {}, lvl[4] = { 1, 1, 1, 1 }, dcx[4][2] = {}, dcy[4][2] = {}; double out = 1; WetDry m;
+    LR4 lp[3], hp[3]; int alg[4][2] = {}; double drive[4] = {}, lvl[4] = { 1, 1, 1, 1 }, dcx[4][2] = {}, dcy[4][2] = {}; double out = 1, eIn[4] = {}, eOut[4] = {}, ag[4] = { 1, 1, 1, 1 }, agK = 0.0002; WetDry m;
+    // each band's level is matched before and after its distortion (slowly, over about a quarter of a second), so Drive
+    // and the shapes change the character, not the loudness; the band's own Level then sets how loud it is
     static int algOf(const std::string& s) { static const char* A[] = { "off", "soft", "hard", "fold", "crush", "rectify", "sine" }; for (int k = 0; k < 7; k++) if (s == A[k]) return k; return 0; }
     static double shape(int a, double x, double d) {
         const double g = 1 + d * 24;
@@ -1938,7 +1940,7 @@ public:
         const double xs[3] = { f.num("x1", 150), f.num("x2", 1200), f.num("x3", 6000) };
         for (int k = 0; k < 3; k++) { const double fr = std::min(xs[k], sr * 0.45); lp[k].set(sr, fr, FilterType::Lowpass); hp[k].set(sr, fr, FilterType::Highpass); }
         for (int b = 0; b < 4; b++) { const std::string p = std::to_string(b + 1); alg[b][0] = algOf(f.str(("a" + p).c_str(), "off")); alg[b][1] = algOf(f.str(("b" + p).c_str(), "off")); drive[b] = f.num(("d" + p).c_str(), 0.4); lvl[b] = dbToGain(f.num(("l" + p).c_str(), 0)); }
-        out = dbToGain(f.num("out", 0)); m.mix(f.num("mix", 1));
+        out = dbToGain(f.num("out", 0)); m.mix(f.num("mix", 1)); agK = 1 - std::exp(-1 / (0.25 * sr));
     }
     void process(float* L, float* R, int n) override {
         juce::ScopedNoDenormals nd;
@@ -1947,11 +1949,19 @@ public:
             for (int k = 0; k < 3; k++) { float al = rl, ar = rr; lp[k].tick(al, ar); band[k][0] = al; band[k][1] = ar; hp[k].tick(rl, rr); }
             band[3][0] = rl; band[3][1] = rr;
             double yl = 0, yr = 0;
-            for (int b = 0; b < 4; b++) for (int c = 0; c < 2; c++) {
-                double x = band[b][c]; const bool any = alg[b][0] || alg[b][1];
-                x = shape(alg[b][1], shape(alg[b][0], x, drive[b]), drive[b]);
-                if (any) { const double y = x - dcx[b][c] + 0.9995 * dcy[b][c]; dcx[b][c] = x; dcy[b][c] = y; x = y; }   // rectifying leaves an offset: take it out
-                (c ? yr : yl) += x * lvl[b];
+            for (int b = 0; b < 4; b++) {
+                const bool any = alg[b][0] || alg[b][1]; double o[2], pin = 0, pout = 0;
+                for (int c = 0; c < 2; c++) {
+                    double x = band[b][c]; pin += x * x;
+                    x = shape(alg[b][1], shape(alg[b][0], x, drive[b]), drive[b]);
+                    if (any) { const double y = x - dcx[b][c] + 0.9995 * dcy[b][c]; dcx[b][c] = x; dcy[b][c] = y; x = y; }   // rectifying leaves an offset: take it out
+                    o[c] = x; pout += x * x;
+                }
+                if (any) {
+                    eIn[b] += (pin - eIn[b]) * agK; eOut[b] += (pout - eOut[b]) * agK;
+                    ag[b] = eOut[b] > 1e-12 ? juce::jlimit(0.03, 2.0, std::sqrt(eIn[b] / eOut[b])) : 1;   // both levels start from zero together, so their ratio is right from the first hit
+                } else ag[b] = 1;
+                yl += o[0] * ag[b] * lvl[b]; yr += o[1] * ag[b] * lvl[b];
             }
             L[i] = (float)(L[i] * m.dry + yl * out * m.wet); R[i] = (float)(R[i] * m.dry + yr * out * m.wet);
         }
