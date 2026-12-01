@@ -1,11 +1,11 @@
 ; Windows installer for the native edition (Inno Setup 6). Build it after cpp\build-win.bat:
-;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=0.5.0 installer\windows.iss
+;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=0.5.1 installer\windows.iss
 ; Output: dist\Undae-Sonicae-<version>-windows-setup.exe. Installs to Program Files (or, if chosen, just for this user)
 ; with a Start menu entry; the plug-in hosts sit next to the app, where it looks for them; libmp3lame.dll is included
 ; when it is in the build folder (MP3 export). Projects show under "Open with" for .json files without taking .json over.
 
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.5.1"
 #endif
 #define BuildDir "..\cpp\build\UndaeSonicae_artefacts\Release"
 

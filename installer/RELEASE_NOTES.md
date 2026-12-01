@@ -1,7 +1,7 @@
 Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, piano roll, song arranger and mixer, its
 own synth and sampler, 50 built-in effects, and plug-ins on the desktop. Projects (`.undae.json`) open on every platform.
 
-## Since 0.5.0 (for the next release)
+## What's new in 0.5.1
 
 - **Graphical EQ**: the Parametric EQ and EQ show their curve over the live spectrum; drag the numbered bands, use the
   mouse wheel for width, right-click a band for its options.

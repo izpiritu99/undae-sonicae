@@ -5,7 +5,7 @@
 # starts it. The AppImage is the same folder with the standard AppImage runtime in front (taken from electron-builder's cache).
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-VER=0.5.0
+VER=0.5.1
 B="$ROOT/cpp/build"
 cmake -S "$ROOT/cpp" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release > /dev/null
 cmake --build "$B" --target UndaeSonicae undae-selftest
