@@ -755,6 +755,25 @@ int main(int argc, char** argv) {
             check(finite(a.first) && finite(b.first) && hA > -40 && hB > -40 && after < -60 && diff > 100, "Attractor: Rossler " + std::to_string(hA) + " dB and Lorenz " + std::to_string(hB) + " dB while held, "
                   + std::to_string(after) + " dB after the release");
         }
+        {   // Resonator: all three models sound at the note; the bowed string's pitch is the note's
+            double lv[3]; bool fin = true; std::vector<float> bowed; const char* M[3] = { "bowed string", "blown pipe", "struck metal" };
+            for (int k = 0; k < 3; k++) { auto c = engCh("model"); c.inst.p.set("model", juce::String(M[k])); auto o = render(c, 57, 0.6); fin &= finite(o.first); lv[k] = rmsDb(o.first, 0.15, 0.5); if (k == 0) bowed = o.first; }
+            const double f0 = toneAt(bowed, 220, 0.2, 0.5), fOff = toneAt(bowed, 233, 0.2, 0.5);
+            check(fin && lv[0] > -45 && lv[1] > -45 && lv[2] > -50 && f0 > fOff * 3, "Resonator: bowed " + std::to_string(lv[0]) + " dB (220 Hz " + std::to_string(f0) + " vs " + std::to_string(fOff) + " beside it), blown " + std::to_string(lv[1]) + " dB, struck " + std::to_string(lv[2]) + " dB");
+        }
+        {   // Handheld chip: A4 lands on the chip's own frequency (131072 / 298 Hz); noise and wave voices sound
+            auto c = engCh("chip"); c.inst.p.set("envstep", 0.0); auto o = render(c, 69, 0.6); const double hw = 131072.0 / 298;
+            auto cn = c; cn.inst.p.set("voice", juce::String("noise")); auto on = render(cn, 60, 0.6); auto cw = c; cw.inst.p.set("voice", juce::String("wave")); auto ow = render(cw, 60, 0.6);
+            check(finite(o.first) && toneAt(o.first, hw, 0.1, 0.5) > 0.2 && rmsDb(on.first, 0.1, 0.5) > -30 && rmsDb(ow.first, 0.1, 0.5) > -35 && rmsDb(o.first, 0.8, 1.0) < -60,
+                  "Handheld chip: pulse at " + std::to_string(hw) + " Hz (" + std::to_string(toneAt(o.first, hw, 0.1, 0.5)) + "), noise " + std::to_string(rmsDb(on.first, 0.1, 0.5)) + " dB, wave " + std::to_string(rmsDb(ow.first, 0.1, 0.5)) + " dB, silent after key off");
+        }
+        {   // FM chip: algorithm 7 with one operator at full level is a sine at the note; algorithm 0 stacks into a bright tone
+            auto c = engCh("fm"); c.inst.p.set("alg", 7.0); c.inst.p.set("fb", 0.0); c.inst.p.set("mul1", 1.0); c.inst.p.set("tl1", 0.0); for (int k = 2; k <= 4; k++) c.inst.p.set(juce::Identifier("tl" + juce::String(k)), 127.0);
+            c.inst.p.set("d1r1", 0.0); auto o = render(c, 69, 0.6); const double fund = toneAt(o.first, 440, 0.1, 0.5), h2 = toneAt(o.first, 880, 0.1, 0.5), h3 = toneAt(o.first, 1320, 0.1, 0.5);
+            auto c0 = engCh("fm"); c0.inst.p.set("alg", 0.0); auto o0 = render(c0, 57, 0.6);
+            check(finite(o.first) && fund > 0.2 && h2 < fund * 0.05 && h3 < fund * 0.05 && finite(o0.first) && rmsDb(o0.first, 0.1, 0.4) > -40 && rmsDb(o.first, 0.9, 1.0) < -50,
+                  "FM chip: one operator is a 440 Hz sine (" + std::to_string(fund) + ", harmonics " + std::to_string(h2) + ", " + std::to_string(h3) + "); algorithm 0 sounds (" + std::to_string(rmsDb(o0.first, 0.1, 0.4)) + " dB); released after key off");
+        }
         // INSTRUMENT CHECKS
     }
     std::cout << (fails ? "FAILED: " + std::to_string(fails) : std::string("all passed")) << "\n";
