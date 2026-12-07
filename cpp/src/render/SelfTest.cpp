@@ -184,6 +184,21 @@ int main(int argc, char** argv) {
     double diff = 0; for (int ch = 0; ch < 2; ch++) for (int i = 0; i < std::min(b1.getNumSamples(), b2.getNumSamples()); i++) diff = std::max(diff, (double)std::abs(b1.getSample(ch, i) - b2.getSample(ch, i)));
     check(b1.getNumSamples() == b2.getNumSamples() && diff < 1e-6, "saved-and-reloaded song renders identically (max difference " + std::to_string(diff) + ", RMS " + std::to_string(rms(b1)) + ")");
     if (!getenv("KEEP")) { out.deleteFile(); out2.deleteFile(); }
+    // arpeggiator with the transport stopped: a key pressed after the engine has gone quiet (and rested) sounds at once,
+    // keeps stepping while held (through a change of rate), and stops when let go; on the synth and a built-in instrument
+    for (const char* kind : { "synth", "chaos" }) {
+        ui::Doc d3(eng, *bank); d3.load(src); auto& c = d3.p.channels[6]; const std::string chId = c.id;
+        if (std::string(kind) != "synth") { c.type = "engine"; c.inst = ui::newInst(kind); }
+        c.arp.on = true; c.arp.rate = "1/4"; d3.commit(); eng.stop(); run(eng, 160);   // ~1.7 s of silence: the engine rests
+        eng.noteOn(chId, 60, 0.9); const float first = run(eng, 3);                 // the first 32 ms
+        int heard = 0, blocks = 0; auto count = [&] { blocks++; };
+        std::vector<float> L(512), R(512);
+        for (int b = 0; b < 300; b++) { if (b == 150) { c.arp.rate = "1/16"; d3.commit(); } eng.process(L.data(), R.data(), 512); float pk = 0; for (float v : L) pk = std::max(pk, std::abs(v)); if (pk > 0.003f) heard++; count(); }
+        eng.noteOff(chId, 60); run(eng, 200); const float after = run(eng, 10);
+        check(first > 0.003f && heard > 200 && after < 0.001f, std::string("arpeggio (") + kind + ") after the engine rested: first step within 32 ms (peak " + std::to_string(first) + "), sounding in "
+              + std::to_string(heard) + " of " + std::to_string(blocks) + " blocks while held through a rate change, silent after (" + std::to_string(after) + ")");
+        c.arp.on = false;
+    }
     // MIDI recording: a note played while playing lands in the pattern at the right place
     {
         ui::Doc d2(eng, *bank); d2.load(src); const std::string chId = d2.p.channels[6].id;   // Bass (synth)

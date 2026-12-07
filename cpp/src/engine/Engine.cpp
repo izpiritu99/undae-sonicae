@@ -135,7 +135,7 @@ struct Engine::Strip {
     std::vector<std::unique_ptr<Voice>> voices; std::vector<bool> stolen; int last = -1; unsigned rr = 0;   // rr: round robin over zones
     std::vector<float> L, R, M; double vol = 0.8, pan = 0;
     struct Held { int note; double vel, t0, t1; };   // notes held on an arpeggiated channel (t1 1e30 while a key is down)
-    Held held[32]; int heldN = 0;
+    Held held[32]; int heldN = 0; double arpT0 = 0;   // arpT0: with the transport stopped, the arpeggio's steps count from the first key of a chord
 };
 struct Engine::ClipPlay { SampleRef s; BusNode* bus; double t0, off, dur, gain; double ratio; };
 
@@ -216,6 +216,8 @@ struct Engine::Graph {
     Voice* trigger(Strip& s, int note, double vel, double t, double dur, const Event* e, bool slide, double liveBend = 0, double wheel = 0, bool fromArp = false) {
         const Channel& c = *s.c; lastVelocity().store((float)vel);   // a modulation source
         if (c.arp.on && !fromArp) {   // the arpeggiator plays it: remember the note for as long as it is held
+            bool any = false; for (int i = 0; i < s.heldN; i++) any |= s.held[i].t1 > t;
+            if (!any) s.arpT0 = t;   // a new chord with the transport stopped: its first step is now, not at the next beat of a free-running grid
             if (s.heldN < 32) s.held[s.heldN++] = { note, vel, t, dur >= 0 ? t + dur : 1e30 };
             return nullptr;
         }
@@ -371,10 +373,12 @@ struct Engine::Graph {
     }
     void runArps(int n, double t) {
         const double spt = P->secondsPerTick(), bps = P->bpm / 60, te = t + n / sr;
-        const double b0 = rolling ? (tickAt + (t - timeAt) / spt) / PPQ : t * bps, b1 = b0 + (te - t) * bps;
         for (auto& sp : strips) {
-            Strip& s = *sp; const ArpP& A = s.c->arp; if (!A.on || s.heldN == 0) continue;
-            for (int i = 0; i < s.heldN;) { if (s.held[i].t1 <= t) s.held[i] = s.held[--s.heldN]; else i++; }
+            Strip& s = *sp; const ArpP& A = s.c->arp; if (s.heldN == 0) continue;
+            for (int i = 0; i < s.heldN;) { if (s.held[i].t1 <= t) s.held[i] = s.held[--s.heldN]; else i++; }   // keys let go (also when the arpeggiator was just turned off)
+            if (!A.on) continue;
+            // playing: steps on the song's beat grid; stopped: counted from the chord's first key
+            const double b0 = rolling ? (tickAt + (t - timeAt) / spt) / PPQ : (t - s.arpT0) * bps, b1 = b0 + (te - t) * bps;
             const double sb = arpBeats(A.rate); const int len = std::clamp(A.len, 1, 16), oct = std::clamp(A.oct, 1, 4);
             for (int64_t k = (int64_t)std::ceil(b0 / sb - 1e-9); (double)k * sb < b1; k++) {
                 const double tk = t + ((double)k * sb - b0) / bps;
@@ -465,7 +469,7 @@ struct Engine::Graph {
     // nothing here can make a sound: no notes, clips, held keys, monitored inputs or plug-ins (a plug-in may sound on its own)
     bool canRest() const {
         if (!clips.empty() || !held.empty()) return false;
-        for (auto& s : strips) if (s->plug || !s->voices.empty()) return false;
+        for (auto& s : strips) if (s->plug || !s->voices.empty() || s->heldN > 0) return false;   // held arpeggio keys will play
         for (auto& b : buses) { if (!b->b->input.empty()) return false; /* an input shows on its meter even when not monitored */ for (auto& f : b->slots) if (f.type == "plugin") return false; }
         return true;
     }
