@@ -2,7 +2,7 @@ Undae Sonicae, native edition: a pattern-based DAW with a step-sequencer rack, p
 own synth and sampler, seven experimental instruments, about 60 built-in effects, and plug-ins on the desktop.
 Projects (`.undae.json`) open on every platform.
 
-## Since 0.5.3 (for the next release)
+## What's new in 0.5.4
 
 - **Arpeggiator starts at once**: with the transport stopped, a held arpeggio key could stay silent for seconds, or until
   something else played, because the engine had gone to rest. It now keeps playing, and the first step sounds as you press

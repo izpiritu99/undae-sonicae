@@ -443,7 +443,7 @@ public:
         explicit MacMenu(Main& m) : o(m) {
             apple.addItem(9001, "About Undae Sonicae"); apple.addSeparator();
             juce::PopupMenu::Item s(juce::String::fromUTF8("Settings\xe2\x80\xa6")); s.itemID = 9002; s.shortcutKeyDescription = keyLabel(keyOf("v.set")); apple.addItem(s);
-            fns[9001] = [] { message("Undae Sonicae", "Version 0.5.3, native edition.\nA pattern-based DAW: rack, piano roll, song, mixer, built-in instruments and effects, and AU / VST3 / VST2 plug-ins."); };
+            fns[9001] = [] { message("Undae Sonicae", "Version 0.5.4, native edition.\nA pattern-based DAW: rack, piano roll, song, mixer, built-in instruments and effects, and AU / VST3 / VST2 plug-ins."); };
             fns[9002] = [this] { o.runAction("v.set"); };
         }
         juce::StringArray getMenuBarNames() override { return { "File", "Edit", "View", "Transport", "Help" }; }
@@ -1291,7 +1291,7 @@ private:
 class App : public juce::JUCEApplication {
 public:
     const juce::String getApplicationName() override { return "Undae Sonicae"; }
-    const juce::String getApplicationVersion() override { return "0.5.3"; }
+    const juce::String getApplicationVersion() override { return "0.5.4"; }
     void initialise(const juce::String& cmd) override {
         win = std::make_unique<Window>();
         auto* m = static_cast<ui::Main*>(win->getContentComponent());

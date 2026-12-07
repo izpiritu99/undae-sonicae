@@ -21,7 +21,7 @@ ask once).
 | Windows | `cpp\build-win.bat` → `cpp\build\UndaeSonicae_artefacts\Release\Undae Sonicae.exe` | Visual Studio 2022 or its Build Tools ("Desktop development with C++") |
 | macOS | `cpp/build-mac.sh` → `cpp/dist/Undae-Sonicae-<version>-mac.dmg` (universal: Apple Silicon and Intel, macOS 11+) | Xcode command line tools, `brew install cmake ninja lame` |
 | macOS without a Mac | Push to GitHub: `.github/workflows/mac.yml` builds, tests and uploads the `.dmg` on an Intel Mac | A GitHub repository |
-| A release | Actions › Release › Run workflow (or `gh workflow run release.yml -f version=0.5.3`): Windows installer and zip, Mac `.dmg`, Linux AppImage and `.deb`, published as release `v<version>`; `platforms=windows` (etc.) rebuilds only some | A GitHub repository |
+| A release | Actions › Release › Run workflow (or `gh workflow run release.yml -f version=0.5.4`): Windows installer and zip, Mac `.dmg`, Linux AppImage and `.deb`, published as release `v<version>`; `platforms=windows` (etc.) rebuilds only some | A GitHub repository |
 | Linux | `cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build cpp/build`; `sh cpp/package.sh` makes a `.deb` and an AppImage | gcc or clang, CMake, Ninja, JUCE's Linux packages |
 | Android | Projucer writes `cpp/Builds/Android` from `cpp/UndaeSonicae.jucer`, then `gradlew assembleRelease` | Android Studio (SDK, NDK, JDK) |
 
